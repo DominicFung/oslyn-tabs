@@ -1,6 +1,6 @@
 // Node's type stripper needs the .ts specifier. The app tsconfig does not allow it.
 // @ts-expect-error TS5097
-import { chordSheetToSlides, getChordByNumber } from './oslyn.ts'
+import { chordSheetToSlides, spellStoredChord } from './oslyn.ts'
 
 export type ImportedKeyChoice = {
   /** Written chart key. Chords are parsed in this key. */
@@ -44,7 +44,7 @@ export function displayedChords(sheet: string, chartKey: string, jamKey: string)
   for (const page of slides.pages) {
     for (const line of page.lines) {
       for (const chord of line.chords || []) {
-        const name = getChordByNumber(chord.chord, chord.isMinor, jamKey)
+        const name = spellStoredChord(chord, jamKey)
         if (name) names.push(`${name}${chord.decorator || ''}`)
       }
     }

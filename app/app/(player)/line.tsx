@@ -1,5 +1,5 @@
 import { OslynPhrase } from "../../core/types"
-import { getChordByNumber } from "../../core/oslyn"
+import { spellStoredChord } from "../../core/oslyn"
 import React, { memo, useEffect, useRef, useState } from "react"
 
 import { TextLayoutEventData, NativeSyntheticEvent, Text, View } from 'react-native'
@@ -97,7 +97,7 @@ function Line(p: LineProps) {
   }
 
   const charWidth = estimateSliceWidth(1, textSize)
-  const labels = phrase.chords.map((chord) => `${getChordByNumber(chord.chord, chord.isMinor, p.skey) || ''}${p.decorate ? chord.decorator || '' : ''}`)
+  const labels = phrase.chords.map((chord) => `${spellStoredChord(chord, p.skey) || ''}${p.decorate ? chord.decorator || '' : ''}`)
   const placed = placeChordLine({
     lyric: phrase.lyric,
     positions: phrase.chords.map((chord) => chord.position),
@@ -120,7 +120,7 @@ function Line(p: LineProps) {
     if (!last) return lyric
     if (last.position < lyric.length) {
       return lyric.slice(0, last.position + 1) +
-        getChordByNumber(last.chord, last.isMinor, p.skey) +
+        (spellStoredChord(last, p.skey) || '') +
         (p.decorate ? last.decorator || '' : '')
     }
     let i = 0
@@ -133,7 +133,7 @@ function Line(p: LineProps) {
       const chord = phrase.chords[j]
       const gap = Math.max(0, chord.position + 1 - s.length)
       s = s + ' '.repeat(gap) +
-        getChordByNumber(chord.chord, chord.isMinor, p.skey) +
+        (spellStoredChord(chord, p.skey) || '') +
         (p.decorate ? chord.decorator || '' : '')
     }
     return s
@@ -149,7 +149,7 @@ function Line(p: LineProps) {
       }}
     >
       {phrase.chords.map((c, i) => {
-        const chord = getChordByNumber(c.chord, c.isMinor, p.skey) || ''
+        const chord = spellStoredChord(c, p.skey) || ''
         const gap = i === 0 ? 0 : 8
         return <Text key={`${uuid}-a${i}`}
           style={{
@@ -169,7 +169,7 @@ function Line(p: LineProps) {
     </View>}
     {phrase.lyric.trim() !== "" && <View style={{ alignSelf: 'flex-start', position: 'relative', marginTop: 24, minHeight: 48, minWidth: chordSpan, overflow: 'visible' }}>
       {p.loaded && chordsReady && phrase.chords.map((c, i) => {
-        const chord = getChordByNumber(c.chord, c.isMinor, p.skey) || ""
+        const chord = spellStoredChord(c, p.skey) || ""
         const left = offsets[i] || 0
         return <Text key={`${uuid}-a${i}`}
           style={{

@@ -1,7 +1,7 @@
 "use client"
 
 import { OslynPhrase } from "@/core/types"
-import { getChordByNumber } from "@/core/oslyn"
+import { spellStoredChord } from "@/core/oslyn"
 import { calculateWidth, findVowels, insert, locations, substituteString } from "@/core/utils/frontend"
 import { useEffect, useState } from "react"
 
@@ -62,7 +62,7 @@ export default function Line(p: LineProps) {
       phrase.chords[i].position += pad
 
       // is there enough room between 2 chords?
-      let chord = `${ getChordByNumber(phrase.chords[i-1].chord, phrase.chords[i-1].isMinor, p.skey) }${decorate ? phrase.chords[i-1].decorator:""}`
+      let chord = `${ spellStoredChord(phrase.chords[i-1], p.skey) || '' }${decorate ? phrase.chords[i-1].decorator:""}`
       let lyric = phrase.lyric.substring(phrase.chords[i-1].position, phrase.chords[i].position)
       
       let chordWidth = calculateWidth(chord, textSize) + _PAD
@@ -123,7 +123,7 @@ export default function Line(p: LineProps) {
   return <>
     { phrase && phrase.lyric.trim() != "" && <div className="relative" style={lineBox}>
       { phrase.chords.map((c, i) => { 
-        const chord = getChordByNumber(c.chord, c.isMinor, p.skey)
+        const chord = spellStoredChord(c, p.skey) || ''
         const width = calculateWidth(phrase.lyric.substring(0, c.position), p.textSize  || "text-lg")
         return<span className={`absolute ${p.textSize || "text-lg"} bold ${p.secondary ? "bg-gray-700 text-gray-400" : "bg-oslyn-700 text-white" } px-1 rounded-lg`} style={{
           marginLeft: `${width}px`, left: 0, top: p.textSize?hs[p.textSize].chordTop:hs["text-lg"].chordTop }} key={i}>{chord}{p.decorate && c.decorator}</span>
@@ -132,7 +132,7 @@ export default function Line(p: LineProps) {
     </div> }
     { phrase && phrase.lyric.trim() === "" && <div className="relative" style={lineBox}>
       { phrase.chords.map((c, i) => { 
-        const chord = getChordByNumber(c.chord, c.isMinor, p.skey)
+        const chord = spellStoredChord(c, p.skey) || ''
         
         let mLeft = 1
         if (i > 0) { mLeft = mLeft + (c.position - phrase.chords[i-1].position) * 3}
