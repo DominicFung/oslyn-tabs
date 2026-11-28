@@ -1,6 +1,6 @@
 import { LyricTracker, wordsFromHop, type HeardWord, type LyricPage } from '@/core/lyricMatch'
 import { TakeBank, type TakeReference } from '@/core/pageDtw'
-import { TurnVote, type VoteSignal } from '@/core/followVote'
+import { ChordProposal, TurnVote, type VoteSignal } from '@/core/followVote'
 import { manualDirection, readVoiceCommand, type VoiceCommand } from '@/core/voiceCommand'
 import { startAsr, type AsrStatus } from './asrClient'
 
@@ -23,13 +23,15 @@ export function attachSmarter(options: {
   pages: LyricPage[]
   model: 'tiny' | 'base'
   onVoice: (direction: 'prev' | 'next') => void
-  onAsr: (status: AsrStatus) => void
+  onAsr: (status: AsrStatus, backend?: string) => void
 }) {
   const lyrics = new LyricTracker(options.pages)
   const vote = new TurnVote()
+  const proposal = new ChordProposal()
   let bank = new TakeBank([])
   let page = -1
   let entered = 0
+  let asrState: 'off' | 'loading' | 'ready' | 'error' = 'loading'
   const hops: { t: number, text: string }[] = []
   let lastVoice: number | null = null
   let stopped = false
@@ -50,7 +52,10 @@ export function attachSmarter(options: {
     if (!command) return
     lastVoice = end
     options.onVoice(manualDirection(command))
-  }, options.onAsr)
+  }, (status, backend) => {
+    asrState = status === 'error' ? 'error' : status
+    options.onAsr(status, backend)
+  })
 
   loadTakes(options.songId).then((takes) => {
     if (!stopped) bank = new TakeBank(takes)
@@ -58,18 +63,22 @@ export function attachSmarter(options: {
 
   return {
     /** Page to show, or null to leave the chord follower's page alone. */
-    frame(input: { chroma: number[], energy: number, t: number, page: number, chordTurn: number | null }): number | null {
+    frame(input: { chroma: number[], energy: number, t: number, page: number, chordTurn: number | null }): { turn: number | null, drop: boolean, vote: { chords: VoteSignal, lyrics: VoteSignal, takes: VoteSignal } } {
       if (input.page !== page) {
         page = input.page
         entered = input.t
         vote.reset()
+        proposal.reset()
         lyrics.hear(page, entered, [])
       }
-      const chord: VoteSignal = input.chordTurn != null ? 'turn' : 'wait'
-      const lyric = lyrics.signal(page, input.t, entered)
+      const proposed = proposal.observe(input.t, input.chordTurn != null)
+      const lyric = lyrics.signal(page, input.t, entered, asrState)
       const takes = bank.push({ t: input.t, chroma: input.chroma, energy: input.energy }, page)
-      if (!vote.push(input.t, { chords: chord, lyrics: lyric, takes })) return null
-      return input.chordTurn != null ? input.chordTurn : input.page + 1
+      const signals = { chords: proposed.signal, lyrics: lyric, takes }
+      const agreed = vote.push(input.t, signals)
+      if (agreed) proposal.reset()
+      const turn = agreed ? (input.chordTurn != null ? input.chordTurn : input.page + 1) : null
+      return { turn, drop: proposed.drop && !agreed, vote: signals }
     },
     audio(samples: Float32Array, sampleRate: number, nowMs: number) {
       asr.push(samples, sampleRate, nowMs)

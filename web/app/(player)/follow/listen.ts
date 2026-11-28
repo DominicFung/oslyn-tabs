@@ -18,13 +18,13 @@ export async function startFollow(options: {
   onPhase: (phase: FollowPhase) => void
   onDebug: (snapshot: FollowSnapshot) => void
   onChart?: (chart: { chords: FollowChartChord[], pages: FollowPageLayout[] }) => void
-  onFrame?: (snapshot: FollowSnapshot, chroma: number[], energy: number) => void
+  onFrame?: (snapshot: FollowSnapshot, chroma: number[], energy: number, trace?: { pendingTurn: number | null, vote: { chords: string, lyrics: string, takes: string } }) => void
   /** Opt-in. Off leaves the chord follower as the only page-turn signal. */
   smarter?: boolean
   songId?: string
   asrModel?: 'tiny' | 'base'
   onVoice?: (direction: 'prev' | 'next') => void
-  onAsr?: (status: 'loading' | 'ready' | 'error') => void
+  onAsr?: (status: 'loading' | 'ready' | 'error', backend?: string) => void
 }): Promise<{ stop: () => void, stream: MediaStream | null }> {
   const captured = captureChart(options.chordSheet, options.chartKey || options.songKey, options.songKey)
   const chords = captured.chords
@@ -34,6 +34,7 @@ export async function startFollow(options: {
     return { stop: () => {}, stream: null }
   }
   const follower = new ScoreFollower(chords)
+  if (options.smarter) follower.deferCommits(true)
   const lyricPages = captured.pages
 
   let stream: MediaStream
@@ -63,7 +64,7 @@ export async function startFollow(options: {
   mute.connect(context.destination)
   let stopSmarter = () => {}
   let smarter: {
-    frame: (input: { chroma: number[], energy: number, t: number, page: number, chordTurn: number | null }) => number | null
+    frame: (input: { chroma: number[], energy: number, t: number, page: number, chordTurn: number | null }) => { turn: number | null, drop: boolean, vote: { chords: string, lyrics: string, takes: string } }
     audio: (samples: Float32Array, sampleRate: number, nowMs: number) => void
   } | null = null
   if (options.smarter) {
@@ -73,7 +74,7 @@ export async function startFollow(options: {
       pages: lyricPages,
       model: options.asrModel === 'base' ? 'base' : 'tiny',
       onVoice: (direction) => options.onVoice?.(direction),
-      onAsr: (status) => options.onAsr?.(status),
+      onAsr: (status, backend) => options.onAsr?.(status, backend),
     })
     smarter = handle
     stopSmarter = handle.stop
@@ -89,13 +90,18 @@ export async function startFollow(options: {
     const snapshot = follower.push(chroma, energy, now, page)
     if (smarter) {
       smarter.audio(signal, context.sampleRate, now)
-      const turn = smarter.frame({ chroma, energy, t: now, page, chordTurn: snapshot.turnTo })
-      if (snapshot.turnTo != null && turn == null) follower.anchorToPage(page)
-      if (turn != null) options.onPage(turn)
-    } else if (snapshot.turnTo != null) {
-      options.onPage(snapshot.turnTo)
+      const decision = smarter.frame({ chroma, energy, t: now, page, chordTurn: snapshot.turnTo })
+      if (decision.turn != null) {
+        follower.commitPending()
+        options.onPage(decision.turn)
+      } else if (decision.drop) {
+        follower.dropPending()
+      }
+      options.onFrame?.(snapshot, chroma, energy, { pendingTurn: follower.pendingTurn, vote: decision.vote })
+    } else {
+      if (snapshot.turnTo != null) options.onPage(snapshot.turnTo)
+      options.onFrame?.(snapshot, chroma, energy)
     }
-    options.onFrame?.(snapshot, chroma, energy)
     options.onDebug(snapshot)
   }
   options.onPhase('listening')

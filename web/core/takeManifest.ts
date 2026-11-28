@@ -14,6 +14,12 @@ export type TakeMeta = {
   jamId?: string
   userId?: string
   clockOffsetMs?: number
+  smarter?: boolean
+  asr?: string
+  asrBackend?: string
+  orderMode?: string
+  voice?: boolean
+  follower?: Record<string, number | string | boolean>
 }
 
 /** serverNow minus the midpoint of the local samples around the request. */
@@ -97,6 +103,12 @@ export function recordingManifest(input: {
     jamId: input.meta.jamId || undefined,
     userId: input.meta.userId || undefined,
     clockOffsetMs: input.meta.clockOffsetMs,
+    smarter: input.meta.smarter,
+    asr: input.meta.asr,
+    asrBackend: input.meta.asrBackend,
+    orderMode: input.meta.orderMode,
+    voice: input.meta.voice,
+    follower: input.meta.follower,
   }
 }
 

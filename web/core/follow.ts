@@ -160,6 +160,31 @@ export function pitchClass(root: string): number | null {
   return (base + shift + 12) % 12
 }
 
+/** Root spelling, such as "A" from "A7" or "D/F#". */
+export function chordRootName(symbol: string): string | null {
+  const match = /^([A-G](?:#|b|♯|♭)?)/i.exec((symbol || '').trim())
+  return match ? match[1] : null
+}
+
+/**
+ * Coverage match. Extensions, adds, sus, and slash chords also count as their
+ * root triad (major or minor) at a reduced weight, so an A7 chart can hear an A.
+ */
+export function orderMatchScore(chroma: number[], symbol: string, exact: number[]): number {
+  const direct = cosine(chroma, exact)
+  const rest = (symbol || '').replace(/^([A-G](?:#|b|♯|♭)?)/i, '')
+  if (!rest) return direct
+  const root = chordRootName(symbol)
+  if (!root) return direct
+  const major = chordTemplate(root)
+  const minor = chordTemplate(`${root}m`)
+  let family = 0
+  if (major) family = Math.max(family, cosine(chroma, major))
+  if (minor) family = Math.max(family, cosine(chroma, minor))
+  const lifted = family * 0.8
+  return lifted > direct ? lifted : direct
+}
+
 function intervalsFor(body: string): Array<[number, number]> {
   const b = body.trim().toLowerCase()
   if (b.startsWith('maj7') || b.startsWith('major7')) return MAJ7
@@ -292,6 +317,9 @@ export class ScoreFollower {
   private leftPage: number | null = null
   private awaiting: number | null = null
   private lastTurnAt: number | null = null
+  /** When set, a decided turn is reported but not committed until commitPending(). */
+  private deferTurns = false
+  pendingTurn: number | null = null
   private matched = new Set<number>()
   private elapsed = 0
   private readonly minDwell: number
@@ -386,6 +414,30 @@ export class ScoreFollower {
     return this.view(currentPage, turnTo, aligned)
   }
 
+  /** Report turns without moving or starting the cooldown, until commitPending(). */
+  deferCommits(on: boolean) {
+    this.deferTurns = on
+    if (!on) this.pendingTurn = null
+  }
+
+  /** Apply a turn that was only reported. Starts the cooldown here, not when it was proposed. */
+  commitPending(): number | null {
+    const turnTo = this.pendingTurn
+    if (turnTo == null) return null
+    this.pendingTurn = null
+    const page = this.syncedPage ?? Math.max(0, turnTo - 1)
+    this.leftPage = page
+    this.awaiting = turnTo
+    this.lastTurnAt = this.elapsed
+    this.place(turnTo, true)
+    return turnTo
+  }
+
+  /** Forget a proposed turn. The follower stays where it is and the cooldown does not start. */
+  dropPending() {
+    this.pendingTurn = null
+  }
+
   /** Manual or remote page change. Listening continues from the start of `page`. */
   anchorToPage(page: number) {
     this.awaiting = null
@@ -456,7 +508,7 @@ export class ScoreFollower {
     if (this.orderMode === 'off' || this.syncedPage == null) return
     const seq = this.pageChords.get(this.syncedPage)
     if (!seq || seq.length === 0) return
-    const scores = seq.map((chord) => cosine(aligned, chord.template))
+    const scores = seq.map((chord) => orderMatchScore(aligned, chord.symbol, chord.template))
     const best = Math.max(...scores)
     let found = -1
     for (let step = 1; step <= 1 + this.orderSkip; step++) {
@@ -604,6 +656,10 @@ export class ScoreFollower {
     this.held += 1
     if (this.held < this.turnHold) return null
     const turnTo = page + 1
+    if (this.deferTurns) {
+      this.pendingTurn = turnTo
+      return turnTo
+    }
     this.leftPage = page
     this.awaiting = turnTo
     this.lastTurnAt = elapsedMs
@@ -646,6 +702,11 @@ export type FollowFrame = {
   transposition: number
   transpositionLocked: boolean
   state: string
+  /** Page the follower wanted, before a smarter-listening vote. */
+  turnTo?: number | null
+  /** Turn kept until the vote agrees. Null once it is dropped or committed. */
+  pendingTurn?: number | null
+  vote?: { chords: string, lyrics: string, takes: string }
 }
 
 export type FollowEstimated = {
@@ -986,6 +1047,13 @@ export type FollowManifest = {
   userId?: string
   /** Add to a local Date.now() to estimate server time. */
   clockOffsetMs?: number
+  smarter?: boolean
+  /** loading, ready, or failed. */
+  asr?: string
+  asrBackend?: string
+  orderMode?: string
+  voice?: boolean
+  follower?: Record<string, number | string | boolean>
 }
 
 export function partFileNames(part: number): { audio: string, json: string } {

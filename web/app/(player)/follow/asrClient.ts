@@ -23,7 +23,7 @@ export function downsample(input: Float32Array, fromRate: number, toRate: number
  * Moonshine in a worker. The model downloads the first time smarter listening
  * is turned on, and audio windows are posted only while that worker is free.
  */
-export function startAsr(model: 'tiny' | 'base', onText: (text: string, endMs: number) => void, onStatus: (status: AsrStatus) => void) {
+export function startAsr(model: 'tiny' | 'base', onText: (text: string, endMs: number) => void, onStatus: (status: AsrStatus, backend?: string) => void) {
   const worker = new Worker(new URL('./asr.worker.ts', import.meta.url))
   const pending: number[] = []
   let lastPost = -HOP_MS
@@ -31,15 +31,15 @@ export function startAsr(model: 'tiny' | 'base', onText: (text: string, endMs: n
   let stopped = false
   onStatus('loading')
   worker.onmessage = (event: MessageEvent) => {
-    const data = event.data as { type?: string, status?: AsrStatus, text?: string, t?: number }
+    const data = event.data as { type?: string, status?: AsrStatus, backend?: string, text?: string, t?: number }
     if (data.type === 'status' && data.status) {
       ready = data.status === 'ready'
-      onStatus(data.status)
+      onStatus(data.status, data.backend)
     } else if (data.type === 'transcript') {
       onText(data.text || '', data.t || 0)
     }
   }
-  worker.onerror = () => { if (!stopped) onStatus('error') }
+  worker.onerror = () => { if (!stopped) onStatus('error', 'failed') }
   worker.postMessage({ type: 'start', model })
   return {
     push(samples: Float32Array, sampleRate: number, nowMs: number) {

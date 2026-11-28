@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { getChordByNumber } from './oslyn.ts'
-import { ScoreFollower, chordTemplate, compactSession, cosine, partFileNames, semitonesBetween, sequenceFromSlides, stitchParts, templateChroma, transposeSymbol, rotateChroma, type FollowChord, type FollowChunkPart, type FollowManifest, type FollowSessionFile } from './follow.ts'
+import { ScoreFollower, chordTemplate, compactSession, cosine, orderMatchScore, partFileNames, semitonesBetween, sequenceFromSlides, stitchParts, templateChroma, transposeSymbol, rotateChroma, type FollowChord, type FollowChunkPart, type FollowManifest, type FollowSessionFile } from './follow.ts'
 
 /** These cases test chord logic at 100ms frames. The page-length gate is covered on its own below. */
 const chordOnly = { minDwell: 0, lateDwell: 0, orderMode: 'off' as const }
@@ -347,6 +347,46 @@ describe('page length gate', () => {
     follower.push(templateChroma('D'), 0.2, 0, 0)
     follower.push(templateChroma('D'), 0.2, 16000, 1)
     assert.equal(follower.chordMs(), 4000)
+  })
+
+  it('counts a seventh as its root triad for the page-order gate', () => {
+    const audio = templateChroma('Am')
+    const seventh = chordTemplate('A7')
+    assert.ok(seventh)
+    const exact = cosine(audio, seventh)
+    const family = orderMatchScore(audio, 'A7', seventh)
+    assert.ok(family > exact)
+    assert.ok(family >= 0.55, `family ${family}`)
+    const plain = chordTemplate('G')
+    assert.ok(plain)
+    assert.equal(orderMatchScore(templateChroma('G'), 'G', plain), cosine(templateChroma('G'), plain))
+  })
+
+  it('holds a deferred turn without starting the cooldown', () => {
+    const follower = new ScoreFollower(
+      [chord('C', 0), chord('G', 0), chord('Am', 1)],
+      { ...chordOnly, calibrationMs: 0, turnHold: 3, cooldownMs: 7000 },
+    )
+    follower.deferCommits(true)
+    let t = 0
+    let last = follower.push(templateChroma('C'), 0.2, t, 0)
+    const step = (symbol: string, frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        t += 100
+        last = follower.push(templateChroma(symbol), 0.2, t, 0)
+      }
+    }
+    step('C', 6)
+    step('G', 6)
+    step('Am', 8)
+    assert.equal(last.turnTo, 1)
+    assert.equal(follower.pendingTurn, 1)
+    const still = follower.push(templateChroma('Am'), 0.2, t + 100, 0)
+    assert.equal(still.turnTo, 1)
+    assert.equal(still.state, 'follow')
+    follower.dropPending()
+    assert.equal(follower.pendingTurn, null)
+    assert.equal(follower.commitPending(), null)
   })
 
   it('with the page-order check, waits for the last chord before turning', () => {

@@ -88,7 +88,15 @@ export default function FollowMe(p: {
 
   const beginRecording = () => {
     if (!debugRef.current || !streamRef.current || take.recording) return
-    take.meta = { songId: p.songId, title: p.title, chartKey: p.chartKey, key: p.songKey, capo: p.capo, mode: 'follow' }
+    take.meta = {
+      songId: p.songId, title: p.title, chartKey: p.chartKey, key: p.songKey, capo: p.capo, mode: 'follow',
+      smarter, orderMode: 'and', voice: smarter,
+      asr: smarter ? 'loading' : 'off', asrBackend: '',
+      follower: {
+        matchFloor: 0.6, turnHold: 4, cooldownMs: 7000, minDwell: 0.9, lateDwell: 1,
+        orderCoverage: 0.5, orderFloor: 0.55, orderChordMs: 1200,
+      },
+    }
     take.start(streamRef.current, pageRef.current, false)
   }
 
@@ -121,7 +129,11 @@ export default function FollowMe(p: {
       smarter,
       songId: p.songId,
       asrModel,
-      onAsr: (status) => { if (!cancel) setAsr(status) },
+      onAsr: (status, backend) => {
+        if (!cancel) setAsr(status)
+        take.meta.asr = status === 'error' ? 'failed' : status
+        take.meta.asrBackend = backend || ''
+      },
       onVoice: (direction) => {
         const before = pageRef.current
         const after = direction === 'next' ? before + 1 : Math.max(0, before - 1)
@@ -136,7 +148,7 @@ export default function FollowMe(p: {
       },
       onPhase: (next) => { if (!cancel) setPhase(next) },
       onChart: (next) => { take.chart = next },
-      onFrame: (snapshot, chroma, energy) => {
+      onFrame: (snapshot, chroma, energy, trace) => {
         lastSnap.current = snapshot
         if (!cancel && debugRef.current) setSnap(snapshot)
         if (!take.recording) return
@@ -153,6 +165,9 @@ export default function FollowMe(p: {
           transposition: snapshot.transposition,
           transpositionLocked: snapshot.transpositionLocked,
           state: snapshot.state,
+          turnTo: snapshot.turnTo,
+          pendingTurn: trace?.pendingTurn ?? null,
+          vote: trace?.vote,
         })
       },
       onDebug: () => {},

@@ -25,9 +25,19 @@ describe('lyric last line', () => {
   it('ignores a repeated chorus line heard before this page opened', () => {
     const tracker = new LyricTracker(pages, 1000)
     tracker.hear(1, 10000, wordsFromHop('the sound that saved', 9000, 1000))
-    assert.equal(tracker.signal(1, 12000, 10000), 'wait')
+    assert.equal(tracker.signal(1, 12000, 10000), 'abstain')
     tracker.hear(1, 10000, wordsFromHop('a wretch like me', 11000, 1000))
     assert.equal(tracker.signal(1, 12000, 10000), 'turn')
+  })
+
+  it('abstains until speech is ready and this page has words', () => {
+    const tracker = new LyricTracker(pages, 0)
+    assert.equal(tracker.signal(0, 1000, 0, 'loading'), 'abstain')
+    assert.equal(tracker.signal(0, 1000, 0, 'error'), 'abstain')
+    assert.equal(tracker.signal(0, 1000, 0, 'ready'), 'abstain')
+    tracker.hear(0, 0, [{ word: 'hello', t: 100 }])
+    assert.equal(tracker.signal(0, 200, 0, 'ready'), 'wait')
+    assert.equal(tracker.signal(0, 200, 0, 'error'), 'abstain')
   })
 
   it('accepts a slurred last word', () => {
