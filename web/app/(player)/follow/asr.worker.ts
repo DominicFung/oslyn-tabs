@@ -11,27 +11,29 @@ const BASE = 'onnx-community/moonshine-base-ONNX'
 let transcriber: AsrPipeline | null = null
 let busy = false
 
-async function load(model: string): Promise<AsrPipeline> {
+async function load(model: string): Promise<{ pipeline: AsrPipeline, backend: string }> {
   const mod = await import('@huggingface/transformers') as unknown as Transformers
   mod.env.allowLocalModels = false
   mod.env.useBrowserCache = true
   const id = model === 'base' ? BASE : TINY
   try {
-    return await mod.pipeline('automatic-speech-recognition', id, { device: 'webgpu', dtype: 'q4' })
+    const pipeline = await mod.pipeline('automatic-speech-recognition', id, { device: 'webgpu', dtype: 'q4' })
+    return { pipeline, backend: 'webgpu' }
   } catch {
-    return await mod.pipeline('automatic-speech-recognition', id, { device: 'wasm', dtype: 'q8' })
+    const pipeline = await mod.pipeline('automatic-speech-recognition', id, { device: 'wasm', dtype: 'q8' })
+    return { pipeline, backend: 'wasm' }
   }
 }
 
 self.onmessage = (event: MessageEvent) => {
   const data = event.data as { type?: string, model?: string, samples?: Float32Array, t?: number }
   if (data.type === 'start') {
-    load(data.model || 'tiny').then((pipeline) => {
-      transcriber = pipeline
-      self.postMessage({ type: 'status', status: 'ready' })
+    load(data.model || 'tiny').then((loaded) => {
+      transcriber = loaded.pipeline
+      self.postMessage({ type: 'status', status: 'ready', backend: loaded.backend })
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'speech model failed'
-      self.postMessage({ type: 'status', status: 'error', message })
+      self.postMessage({ type: 'status', status: 'error', backend: 'failed', message })
     })
     return
   }

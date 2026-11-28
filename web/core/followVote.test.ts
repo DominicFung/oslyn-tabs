@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { TurnVote, type VoteSignal } from './followVote.ts'
+import { ChordProposal, TurnVote, type VoteSignal } from './followVote.ts'
 
 const wait = (over: Partial<Record<'chords' | 'lyrics' | 'takes', VoteSignal>> = {}) => ({
   chords: 'wait' as VoteSignal,
@@ -33,6 +33,20 @@ describe('two-of-three vote', () => {
     const vote = new TurnVote(1500)
     assert.equal(vote.push(0, wait({ chords: 'turn' })), false)
     assert.equal(vote.push(1501, wait({ lyrics: 'turn' })), false)
+  })
+
+  it('lets the only live signal decide', () => {
+    const lyrics = new TurnVote()
+    assert.equal(lyrics.push(0, wait({ chords: 'abstain', lyrics: 'turn', takes: 'abstain' })), true)
+  })
+
+  it('drops a chord proposal after the window until it goes quiet', () => {
+    const proposal = new ChordProposal(1500)
+    assert.equal(proposal.observe(0, true).signal, 'turn')
+    assert.equal(proposal.observe(1501, true).drop, true)
+    assert.equal(proposal.observe(1600, true).signal, 'wait')
+    assert.equal(proposal.observe(1700, false).signal, 'wait')
+    assert.equal(proposal.observe(1800, true).signal, 'turn')
   })
 
   it('forgets an agreement after it fires so the next page starts clean', () => {

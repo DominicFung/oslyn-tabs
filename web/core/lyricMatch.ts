@@ -109,18 +109,23 @@ export class LyricTracker {
     }
   }
 
-  /** turn, wait, or abstain. `now` and `enteredAt` are on the same clock. */
-  signal(page: number, now: number, enteredAt: number): 'turn' | 'wait' | 'abstain' {
+  /**
+   * turn, wait, or abstain. Abstain until speech is ready and this page has words,
+   * so a chord-only decision can still turn. Wait only once words are in and the
+   * last line has not matched.
+   */
+  signal(page: number, now: number, enteredAt: number, asr: 'off' | 'loading' | 'ready' | 'error' = 'ready'): 'turn' | 'wait' | 'abstain' {
+    if (asr !== 'ready') return 'abstain'
     const lines = lyricLines(this.linesFor(page))
     if (lines.length === 0) return 'abstain'
-    if (now - enteredAt < this.minOpenMs) return 'wait'
     const heard: string[] = []
     for (let i = 0; i < this.words.length; i++) {
       if (this.words[i].t >= enteredAt - SLACK_MS) heard.push(this.words[i].word)
     }
+    if (heard.length === 0) return 'abstain'
     const last = lines[lines.length - 1]
     const hit = lineMatch(heard, last)
-    if (hit.fraction >= THETA && hit.last) return 'turn'
+    if (hit.fraction >= THETA && hit.last && now - enteredAt >= this.minOpenMs) return 'turn'
     return 'wait'
   }
 }

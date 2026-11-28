@@ -24,6 +24,7 @@ export function replayChordsAndDtw(session: FollowSessionFile, refs: TakeReferen
     chords.push({ ...session.chords[i], template })
   }
   const follower = new ScoreFollower(chords, session.options || {})
+  follower.deferCommits(true)
   const bank = new TakeBank(refs)
   const vote = new TurnVote()
   const anchors = session.events.filter((event) =>
@@ -49,8 +50,9 @@ export function replayChordsAndDtw(session: FollowSessionFile, refs: TakeReferen
     const takes: VoteSignal = bank.push({ t: frame.t, chroma: frame.chroma, energy: frame.energy }, page)
     const chord: VoteSignal = snap.turnTo != null ? 'turn' : 'wait'
     const fire = vote.push(frame.t, { chords: chord, lyrics: 'abstain', takes })
-    if (snap.turnTo != null && !fire) follower.anchorToPage(page)
+    if (snap.turnTo != null && !fire) follower.dropPending()
     if (fire) {
+      follower.commitPending()
       predicted.push(frame.t)
       predictedFrom.push(page)
       page = snap.turnTo != null ? snap.turnTo : page + 1
