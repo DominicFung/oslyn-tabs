@@ -92,9 +92,10 @@ const ROOT5: Array<[number, number]> = [[0, 1], [7, 1]]
 const QUALITY_SUFFIX = ['', 'm', '7', 'maj7', 'm7', 'sus2', 'sus4', 'dim', 'aug'] as const
 
 type ChartChord = {
-  chord: number
+  chord: number | null
   isMinor: boolean
   decorator?: string | null
+  written?: string | null
 }
 
 /**
@@ -110,7 +111,7 @@ export function sequenceFromSlides(
   slides.pages.forEach((page, pageIndex) => {
     page.lines.forEach((line, lineIndex) => {
       for (const chord of line.chords || []) {
-        if (!Number.isFinite(chord.chord)) continue
+        if (typeof chord.chord !== 'number' || !Number.isFinite(chord.chord)) continue
         const root = chordName(chord.chord, chord.isMinor, key)
         if (!root) continue
         const symbol = `${root}${chord.decorator || ''}`

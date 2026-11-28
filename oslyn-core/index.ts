@@ -5,6 +5,7 @@ export {
   getLineType,
   getIsMinor,
   getChordByNumber,
+  spellStoredChord,
   transpose,
   convertOslynSong,
   convertOslynSongToPages,

@@ -20,6 +20,28 @@ const KeyDistanceMap = [
   [ 'Ab', 'G#',                ],
 ]
 
+type KeyTonic = { name: string, minor: boolean }
+
+/** "Am", "F#m", and "Bbm" use the same degrees as A, F#, and Bb. */
+function keyTonic(key: string): KeyTonic | null {
+  const trimmed = (key || '').trim()
+  const minor = /m$/i.test(trimmed)
+  const base = minor ? trimmed.slice(0, -1) : trimmed
+  if (!base || !new RegExp(keyRegex).test(base)) return null
+  const name = base[0].toUpperCase() + base.slice(1)
+  for (let i = 0; i < KeyDistanceMap.length; i++) {
+    if (KeyDistanceMap[i].includes(name)) return { name, minor }
+  }
+  return null
+}
+
+function keyIndex(name: string): number {
+  for (let i = 0; i < KeyDistanceMap.length; i++) {
+    if (KeyDistanceMap[i].includes(name)) return i
+  }
+  return -1
+}
+
 const fretToken = /^(?:[xX\d]{4,6})(?:\(\d\))?$/
 const isDiagramOrTab = (line: string): boolean => {
   const text = line.trim()
@@ -122,54 +144,63 @@ const stripChordToKey = (chord: string): string|null => {
 
 const distanceFromKey = (chord: string, key: string): number|null => {
   let schord
-  if (!new RegExp(keyRegex, 'g').test(key)) return null
+  const tonic = keyTonic(key)
+  if (!tonic) return null
   if (!(schord = stripChordToKey(chord))) return null
 
-  for (let i=0; i<KeyDistanceMap.length; i++) {
-    if (KeyDistanceMap[i].includes(key)) {
-      let index = i
-      let p = 0
-      
-      while (p < 12) {
-        if (KeyDistanceMap[index].includes(schord)) return p
-        if (index + 1 < KeyDistanceMap.length ) index++
-        else index = 0
-        p++
-      }
-    }
+  const start = keyIndex(tonic.name)
+  if (start < 0) return null
+  let index = start
+  let p = 0
+  while (p < 12) {
+    if (KeyDistanceMap[index].includes(schord)) return p
+    if (index + 1 < KeyDistanceMap.length ) index++
+    else index = 0
+    p++
   }
 
   console.log("distanceFromKey(): Could not find chord -> key distance, returning null ..")
   return null
 }
 
-export const getChordByNumber = (chord: number, isMinor: boolean, key: string): string|null => {
-  if (!new RegExp(keyRegex, 'g').test(key)) return null
-  
-  for (let i=0; i<KeyDistanceMap.length; i++) {
-    if (KeyDistanceMap[i].includes(key)) {
-      let index = (i + chord) % KeyDistanceMap.length
-      return isMinor ? KeyDistanceMap[index][0]+'m' : KeyDistanceMap[index][0]
-    }
+export const getChordByNumber = (chord: number | null, isMinor: boolean, key: string): string|null => {
+  if (chord == null || typeof chord !== 'number' || !Number.isFinite(chord)) return null
+  const tonic = keyTonic(key)
+  if (!tonic) return null
+
+  const i = keyIndex(tonic.name)
+  if (i < 0) {
+    console.log("getChordByNumber(): Could not find chord given chordInt. Returning null.")
+    return null
   }
-  console.log("getChordByNumber(): Could not find chord given chordInt. Returning null.")
-  return null
+  const index = (i + chord) % KeyDistanceMap.length
+  return isMinor ? KeyDistanceMap[index][0]+'m' : KeyDistanceMap[index][0]
 }
 
-export const transpose = (chord: string, transpose: number): string|null => {
-  if (transpose === 0) return chord
-  if (!new RegExp(keyRegex, 'g').test(chord)) return null
+/** Spell a stored degree. A missing degree stays the written chord text. */
+export function spellStoredChord(
+  chord: { chord: number | null, isMinor: boolean, written?: string | null },
+  key: string,
+): string | null {
+  const named = typeof chord.chord === 'number' && Number.isFinite(chord.chord)
+    ? getChordByNumber(chord.chord, chord.isMinor, key)
+    : null
+  return named || chord.written || null
+}
 
-  for (let i=0; i<KeyDistanceMap.length; i++) {
-    if (KeyDistanceMap[i].includes(chord)) {
-      let t = i+transpose
-      while (t < 0) { t=t+KeyDistanceMap.length }
-      while (t >= KeyDistanceMap.length) { t=t-KeyDistanceMap.length }
-      return KeyDistanceMap[t][0]
-    }
+export const transpose = (chord: string, semitones: number): string|null => {
+  if (semitones === 0) return chord
+  const tonic = keyTonic(chord)
+  if (!tonic) {
+    console.log(`transpose(): Could not find chord given chord ${chord}. Returning null.`)
+    return null
   }
-  console.log(`transpose(): Could not find chord given chord ${chord}. Returning null.`)
-  return null
+
+  let t = keyIndex(tonic.name) + semitones
+  while (t < 0) { t=t+KeyDistanceMap.length }
+  while (t >= KeyDistanceMap.length) { t=t-KeyDistanceMap.length }
+  const spelled = KeyDistanceMap[t][0]
+  return tonic.minor ? spelled + 'm' : spelled
 }
 
 const rawChordsheetToSectionJson = (text: string): _Song => {
@@ -290,12 +321,15 @@ export const convertOslynSong = (text: string, sectionJson: _Song, key: string):
         //console.log(`${matchArr[0].trim()} :: ${currentIntermediaryJasonSection.chords[c].chord} :: ${c}`)
         if (currentIntermediaryJasonSection.chords[c].chord === matchArr[0].trim()) {
           let currentIntermediaryJasonChord = currentIntermediaryJasonSection.chords[c] as _Chord
-          let decorator = getDecorator(currentIntermediaryJasonSection.chords[c].chord)
+          const symbol = matchArr[0].trim()
+          const degree = distanceFromKey(symbol, key)
+          let decorator = degree == null ? '' : getDecorator(currentIntermediaryJasonSection.chords[c].chord)
           //console.log(`${currentIntermediaryJasonSection.chords[c].chord} :: ${decorator}`)
 
           let currentChord = {
-            chord: distanceFromKey(matchArr[0].trim(), key),
-            isMinor: getIsMinor(matchArr[0].trim()),
+            chord: degree,
+            written: degree == null ? symbol : undefined,
+            isMinor: getIsMinor(symbol),
             beats: currentIntermediaryJasonChord.duration,
             meta: {
               start: currentIntermediaryJasonChord.start,

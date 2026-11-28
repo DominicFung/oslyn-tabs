@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage, PDFPageDrawTextOptions } from 'pdf-lib'
-import { chordSheetToOslynSong, getChordByNumber } from './oslyn'
+import { chordSheetToOslynSong, spellStoredChord } from './oslyn'
 import { OslynChord, OslynPhrase } from './types'
 import { Song } from '@/../src/API'
 
@@ -427,7 +427,7 @@ function writeChordLine(font: PDFFont, page: PDFPage, options: PDFPageDrawTextOp
   let w = 0
   for (let c of chords) {
     const width = font.widthOfTextAtSize(lyric.substring(0, c.position), fontSize)
-    const chord = getChordByNumber(c.chord, c.isMinor, key) || ""
+    const chord = spellStoredChord(c, key) || ""
     //console.log(`${key} ${c.chord} ${chord}`)
 
     options.x = padding + width
@@ -441,7 +441,7 @@ function writeChordLineNoLyric(font: PDFFont, page: PDFPage, options: PDFPageDra
   let chordline = ""
   for (let c of chords) {
     let diff = c.position - chordline.length
-    chordline = chordline +" ".repeat(diff)+ (getChordByNumber(c.chord, c.isMinor, key) || "")
+    chordline = chordline +" ".repeat(diff)+ (spellStoredChord(c, key) || "")
   }
   console.log(`ONLY CHORDS: ${chordline}`)
   page.drawText(chordline, options)

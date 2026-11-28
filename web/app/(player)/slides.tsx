@@ -68,7 +68,7 @@ export default function Slides(p: SlidesProps) {
 
   useEffect(() => {
     let baseKey = p.skey || p.song.chordSheetKey || "C"
-    if (p.transpose) baseKey = trans(baseKey, p.transpose) || "C"
+    if (p.transpose) baseKey = trans(baseKey, p.transpose) || baseKey
     setTransposedKey(baseKey)
   }, [p.transpose, p.skey])
 

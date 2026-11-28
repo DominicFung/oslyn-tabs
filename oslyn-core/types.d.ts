@@ -36,7 +36,9 @@ interface OslynPhrase {
 }
 
 interface OslynChord {
-  chord: number,
+  chord: number | null,
+  /** Original symbol when the degree could not be parsed. Display shows this instead of the tonic. */
+  written?: string,
   isMinor: boolean,
   beats: number|null,
   position: number,
