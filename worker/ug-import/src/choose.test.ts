@@ -149,6 +149,31 @@ describe('baseSongTitle', () => {
       assert.equal(baseSongTitle(`Mon Soleil${suffix}`), 'Mon Soleil')
     })
   }
+
+  const amie = 'Je serai ta meilleure amie'
+  for (const suffix of [
+    ' - Groove Radio Remix',
+    ' - Remix',
+    ' - Club Mix',
+    ' (Radio Remix)',
+    ' [Club Mix]',
+    ' - Groove Radio Remix (feat. Lorie)',
+  ]) {
+    it(`strips ${JSON.stringify(suffix)}`, () => {
+      assert.equal(baseSongTitle(`${amie}${suffix}`), amie)
+      assert.equal(songTitleKey(`${amie}${suffix}`), 'je serai ta meilleure amie')
+      assert.equal(titleSearchValue(`${amie}${suffix}`), amie)
+    })
+  }
+
+  it('keeps remix and mix when they are the song, not a trailing version', () => {
+    assert.equal(baseSongTitle('Remix'), 'Remix')
+    assert.equal(baseSongTitle('Club Mix'), 'Club Mix')
+    assert.equal(baseSongTitle('The Remix'), 'The Remix')
+    assert.equal(baseSongTitle('Mixed Signals'), 'Mixed Signals')
+    assert.equal(baseSongTitle('Je serai (ta meilleure amie)'), 'Je serai (ta meilleure amie)')
+    assert.equal(baseSongTitle('Je serai (ta meilleure amie) - Groove Radio Remix'), 'Je serai (ta meilleure amie)')
+  })
 })
 
 describe('Light Of The World search query', () => {

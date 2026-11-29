@@ -18,6 +18,7 @@ const betOnIt = fixture('bet-on-it.json')
 const onEcrit = fixture('on-ecrit-sur-les-murs.json')
 const champs = fixture('les-champs-elysees.json')
 const memes = fixture('tous-les-memes.json')
+const jeSerai = fixture('je-serai-ta-meilleure-amie.json')
 
 describe('import regressions', () => {
   // No Other Name - Live / ICF Worship: the Live suffix hid ICF's plain title behind higher-rated copies.
@@ -132,6 +133,20 @@ describe('import regressions', () => {
   ])('still matches No Other Name with suffix %s', (suffix) => {
     const chosen = chooseResult(noOtherName, `No Other Name${suffix}`, 'ICF Worship, Gloria Kull')
     expect(chosen?.tabUrl).toBe('https://tabs.ultimate-guitar.com/tab/icf-worship/no-other-name-chords-6592757')
+  })
+
+  // Je serai ta meilleure amie - Groove Radio Remix: the remix suffix hid Lorie's chart behind no title match.
+  it.each([
+    'Je serai (ta meilleure amie) - Groove Radio Remix',
+    'Je serai ta meilleure amie - Groove Radio Remix',
+    'Je serai ta meilleure amie - Remix',
+    'Je serai ta meilleure amie - Club Mix',
+    'Je serai ta meilleure amie (Radio Remix)',
+    'Je serai ta meilleure amie [Club Mix]',
+  ])('picks Lorie chart 2888501 for %s', (title) => {
+    const chosen = chooseResult(jeSerai, title, 'Lorie')
+    expect(chosen?.tabUrl).toBe('https://tabs.ultimate-guitar.com/tab/lorie/je-serai-ta-meilleure-amie-chords-2888501')
+    expect(chosen?.fallback).toBe(false)
   })
 
   // Home must not steal Take Me Home Country Roads, which has far more ratings.
