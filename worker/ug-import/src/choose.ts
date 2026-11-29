@@ -42,7 +42,7 @@ export function normalizeName(value: string): string {
 
 /**
  * Spotify version suffixes that are not part of the song title.
- * "No Other Name - Live" and "No Other Name (feat. Someone)" both become "No Other Name".
+ * "No Other Name - Live", "No Other Name (feat. Someone)", and "Je serai ta meilleure amie - Groove Radio Remix" all drop the suffix.
  * The stored song title is left unchanged; this is only for search and matching.
  */
 /**
@@ -81,6 +81,8 @@ export function baseSongTitle(value: string): string {
       .replace(/\s*[([]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[)\]]\s*$/i, '')
       .replace(/\s+-\s+radio\s+edit$/i, '')
       .replace(/\s*[([]\s*radio\s+edit\s*[)\]]\s*$/i, '')
+      .replace(/\s+-\s+(?:[\p{L}\p{N}'-]+\s+){0,4}(?:remix|mix)$/iu, '')
+      .replace(/\s*[([]\s*(?:[\p{L}\p{N}'-]+\s+){0,4}(?:remix|mix)\s*[)\]]\s*$/iu, '')
       .replace(/\s+-\s+acoustic(?:\s+version)?$/i, '')
       .replace(/\s*[([]\s*acoustic(?:\s+version)?\s*[)\]]\s*$/i, '')
       .replace(/\s+-\s+single\s+version$/i, '')
