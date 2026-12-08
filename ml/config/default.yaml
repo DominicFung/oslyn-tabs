@@ -1,0 +1,48 @@
+# Learned page-turn model. Times are milliseconds except where noted.
+
+sample_rate: 16000
+hop_ms: 100
+n_fft: 2048
+n_mels: 64
+fmin: 60
+fmax: 7600
+
+hidden: 96
+chart_dim: 64
+chart_len: 64
+window_frames: 80
+windows_per_take: 16
+
+# Soft target around each tap. The peak sits slightly before the tap.
+early_ms: 700
+late_ms: 250
+peak_early_ms: 150
+
+batch_size: 16
+epochs: 30
+lr: 0.001
+weight_decay: 0.0001
+pos_weight: 8
+threshold: 0.5
+cooldown_ms: 2500
+match_window_ms: 5000
+
+device: auto
+seed: 7
+workers: 0
+
+# Empty holdout_song keeps a fraction of whole songs out of training.
+holdout_song: ""
+holdout_fraction: 0.15
+
+checkpoint_dir: checkpoints
+cache_dir: data/cache
+
+augment:
+  enabled: true
+  noise_snr_db: [8, 28]
+  tempo: [0.92, 1.08]
+  pitch_semitones: [-2, 2]
+  gain_db: [-8, 6]
+  tilt_db: [-4, 4]
+  highpass_hz: [50, 140]
