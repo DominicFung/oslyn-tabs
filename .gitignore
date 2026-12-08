@@ -85,10 +85,11 @@ web/public/sw.js.map
 web/public/swe-worker*
 ._*
 
-# Learned page-turn training. Audio, caches, and checkpoints stay local.
+# Learned page-turn training. Audio, caches, checkpoints, and desk jobs stay local.
 /ml/data/
 /ml/checkpoints/
 /ml/exports/
+/ml/runs/
 /ml/.venv/
 /ml/.pytest_cache/
 /ml/**/__pycache__/

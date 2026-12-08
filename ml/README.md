@@ -77,6 +77,28 @@ You should see `device mps`, a parameter count (a couple of hundred thousand), t
 
 `--device cpu` is the same command if you want to compare. `--device auto` picks MPS, then CUDA, then CPU.
 
+## Dashboard
+
+With that virtualenv still active, from `ml/`:
+
+```bash
+python -m dashboard
+```
+
+Open http://127.0.0.1:8765. The process listens on 127.0.0.1 only. There is no password. Another machine on the network cannot connect, and it should stay that way. Do not put it behind a proxy.
+
+The default port is 8765 (`python -m dashboard --port 8765`). Takes are written under `data/takes/` and indexed in `data/dataset.jsonl`, which is what training reads. Each job keeps its log, config, checkpoints, and scorecard under `runs/`. `data/` and `runs/` are gitignored.
+
+Five screens:
+
+- **Record.** Pick a song, or save one by pasting its song id, chord sheet, chart key, sounding key, and capo. Pages are split the same way as the player (chunks of two or three chord lines). Record the mic. Arrow keys and the on-screen buttons turn the page and are stored as `manual-correction`. Space, and Should turn now, store a `should-turn` and leave the page where it is. About every two minutes the take writes `part-NNNN.webm`, `part-NNNN.json`, and an updated `manifest.json` with `mode` `train`. That is the Train me layout. `turn.manifest` and `turn.export_data` read it with no conversion.
+- **Import.** Choose an existing audio file for a song, play it, and tap the turns while it plays. Save writes one take in that same layout.
+- **Library.** Each take shows duration, taps, key, capo, and source (mic, import, or the recorded mode). Play it back with the turn marks on the timeline. Tag a take, or exclude it from `dataset.jsonl`. Hear the first eight seconds the way training would augment them: tempo, pitch, gain, EQ, and noise, with the knobs that were drawn. Upload the take to `follow-recordings/<songId>/<stamp>-<sessionId>/` with the AWS profile already on this Mac, or pull chosen songs down from that prefix into `data/`. The download is `python -m turn.export_data`.
+- **Train.** Start train, evaluate, or ONNX export. Overrides are device, epochs, batch size, learning rate, and the holdout song. The log and the loss curve update while the job runs. Stop ends that process. Past jobs stay in the list with the config, checkpoints, and scorecard (matched, missed, false turns, median lead, mean score). Tick two of them to compare.
+- **Try.** Pick a checkpoint or an ONNX file and a take. The turn probability is drawn over the chart, and the page can advance when the model crosses its threshold. Live mic does the same thing from the microphone. It keeps the last three minutes and runs on CPU.
+
+Webm parts still need `ffmpeg`, same as training. A wav import plays without it. The synthetic checkbox on Train is `python -m turn.train --synthetic`: no recordings and no S3.
+
 ## 3. AWS credentials
 
 The recordings are private to the account. This script uses the credentials already on the Mac. It does not embed keys.
@@ -317,7 +339,7 @@ source .venv/bin/activate
 pytest
 ```
 
-`pytest` does not talk to S3. It checks degree encoding, the tap rules, soft labels, augmentation, mel shapes, a local dataset build, model shapes, the scorecard, and a small ONNX round trip.
+`pytest` does not talk to S3. It checks degree encoding, the tap rules, soft labels, augmentation, mel shapes, a local dataset build, model shapes, the scorecard, a small ONNX round trip, and the dashboard: take files that `turn.manifest` can read, and starting and stopping a job.
 
 ## Older notebooks
 

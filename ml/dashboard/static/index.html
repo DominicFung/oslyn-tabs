@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Turn desk</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <p class="brand">Turn desk</p>
+      <p class="brand-sub">Page-turn training, on this Mac</p>
+    </div>
+    <p id="job-pill" class="pill">Idle</p>
+  </header>
+  <p id="toast" role="status"></p>
+  <div class="shell">
+    <nav class="rail" aria-label="Sections">
+      <button type="button" data-screen="record" aria-current="page">Record</button>
+      <button type="button" data-screen="import">Import</button>
+      <button type="button" data-screen="library">Library</button>
+      <button type="button" data-screen="train">Train</button>
+      <button type="button" data-screen="try">Try</button>
+    </nav>
+    <main>
+      <section id="screen-record">
+        <div class="record-layout">
+          <div>
+            <div class="row spread">
+              <label class="field grow">Song
+                <select id="song-select"></select>
+              </label>
+              <button type="button" id="toggle-new" class="texty">New song</button>
+            </div>
+            <form id="new-song" class="card stack" hidden>
+              <div class="grid-3">
+                <label class="field">Song id<input id="new-id" autocomplete="off" spellcheck="false" placeholder="paste a song id"></label>
+                <label class="field">Title<input id="new-title" autocomplete="off"></label>
+                <label class="field">Capo<input id="new-capo" type="number" min="0" max="15" value="0"></label>
+              </div>
+              <div class="grid-2">
+                <label class="field">Chart key<input id="new-chart-key" value="C" autocomplete="off"></label>
+                <label class="field">Sounding key<input id="new-key" value="C" autocomplete="off"></label>
+              </div>
+              <label class="field">Chord sheet
+                <textarea id="new-sheet" rows="8" spellcheck="false" placeholder="[Verse]&#10;G    D&#10;Four in the morning&#10;Em   C&#10;the porch light is on"></textarea>
+              </label>
+              <button type="button" id="save-song" class="solid">Save song</button>
+            </form>
+            <article id="chart-record" class="chart" aria-live="polite"></article>
+          </div>
+          <aside class="side stack">
+            <div class="grid-2">
+              <label class="field">Sounding key<input id="song-key" autocomplete="off"></label>
+              <label class="field">Capo<input id="song-capo" type="number" min="0" max="15" value="0"></label>
+            </div>
+            <div class="transport">
+              <button type="button" id="btn-prev" class="turn">Prev</button>
+              <button type="button" id="btn-record" class="record" aria-pressed="false">Record</button>
+              <button type="button" id="btn-next" class="turn">Next</button>
+            </div>
+            <button type="button" id="btn-should" class="ghost">Should turn now</button>
+            <div class="meter" aria-hidden="true"><span id="meter"></span></div>
+            <p class="readout"><span id="elapsed">0:00</span> <span id="part-label"></span></p>
+            <p class="hint">Space marks a turn and leaves the page. Arrow keys and the buttons turn the page, and are saved as corrections. Every two minutes the take stores its own part.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="screen-import" hidden>
+        <div class="record-layout">
+          <div>
+            <label class="field">Song<select id="import-song"></select></label>
+            <article id="chart-import" class="chart"></article>
+          </div>
+          <aside class="side stack">
+            <label class="field">Audio file
+              <input id="import-file" type="file" accept="audio/*,.wav,.webm,.mp3,.m4a,.flac,.ogg">
+            </label>
+            <audio id="import-audio" controls></audio>
+            <div class="transport">
+              <button type="button" id="btn-import-prev" class="turn">Prev</button>
+              <button type="button" id="btn-import-should" class="ghost">Mark</button>
+              <button type="button" id="btn-import-next" class="turn">Next</button>
+            </div>
+            <p class="readout" id="import-clock">0:00</p>
+            <button type="button" id="btn-import-save" class="solid">Save take</button>
+            <p class="hint">Play the track and tap along with the arrows and space, the same marks as Train me. Saving writes one part for the whole file.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="screen-library" hidden>
+        <div class="row spread">
+          <label class="field">Song<select id="library-song"></select></label>
+          <button type="button" id="btn-rebuild" class="texty">Rebuild dataset</button>
+        </div>
+        <div class="library-layout">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Take</th><th>Duration</th><th>Taps</th><th>Key</th><th>Capo</th><th>Source</th><th>Tags</th></tr>
+              </thead>
+              <tbody id="take-rows"></tbody>
+            </table>
+          </div>
+          <aside id="take-detail" class="card stack">
+            <p class="hint" id="detail-empty">Select a take to play it with its turn marks.</p>
+            <div id="detail-body" hidden>
+              <p id="detail-title" class="detail-title"></p>
+              <audio id="detail-audio" controls></audio>
+              <div id="timeline" class="timeline"></div>
+              <label class="field">Tags<input id="tag-input" placeholder="clean, noisy room"></label>
+              <label class="check"><input id="exclude-check" type="checkbox"> Exclude from training</label>
+              <div class="row">
+                <button type="button" id="btn-notes" class="solid">Save notes</button>
+                <button type="button" id="btn-augment" class="ghost">Hear augmentation</button>
+              </div>
+              <p id="preview-knobs" class="knobs"></p>
+              <audio id="preview-audio" controls hidden></audio>
+            </div>
+          </aside>
+        </div>
+        <div class="card stack s3">
+          <h2>S3</h2>
+          <div class="grid-3">
+            <label class="field">Bucket<input id="bucket" autocomplete="off" spellcheck="false" placeholder="from OSLYN_BUCKET"></label>
+            <label class="field">Profile<input id="profile" autocomplete="off" placeholder="a1"></label>
+            <label class="field">Region<input id="region" value="us-east-1" autocomplete="off"></label>
+          </div>
+          <div class="row">
+            <button type="button" id="btn-upload" class="solid">Upload this take</button>
+            <label class="field slim">Export mode
+              <select id="export-mode">
+                <option value="all">Train me and Follow me</option>
+                <option value="train">Train me only</option>
+                <option value="follow">Follow me only</option>
+              </select>
+            </label>
+            <button type="button" id="btn-export" class="ghost">Export checked songs from S3</button>
+          </div>
+          <div id="export-songs" class="checks"></div>
+          <p class="hint">Upload uses your local AWS profile and the follow-recordings/&lt;songId&gt;/&lt;stamp&gt;-&lt;sessionId&gt;/ prefix. Export is the same download as <code>python -m turn.export_data</code>.</p>
+        </div>
+      </section>
+
+      <section id="screen-train" hidden>
+        <div class="train-layout">
+          <form id="train-form" class="card stack">
+            <div class="grid-2">
+              <label class="field">Device<select id="device"></select></label>
+              <label class="field">Holdout song<select id="holdout"></select></label>
+            </div>
+            <div class="grid-3">
+              <label class="field">Epochs<input id="epochs" type="number" min="1" max="500"></label>
+              <label class="field">Batch<input id="batch" type="number" min="1" max="256"></label>
+              <label class="field">Learning rate<input id="lr" type="number" min="0" max="1" step="0.0001"></label>
+            </div>
+            <label class="field">Checkpoint for eval / ONNX<select id="checkpoint"></select></label>
+            <label class="check"><input id="synthetic" type="checkbox"> Synthetic audio, no recordings</label>
+            <label class="check"><input id="export-onnx" type="checkbox"> Also write ONNX when training finishes</label>
+            <label class="check"><input id="score-all" type="checkbox"> Evaluate every take, not only the holdout</label>
+            <div class="row wrap">
+              <button type="button" id="btn-train" class="solid">Train</button>
+              <button type="button" id="btn-eval" class="ghost">Evaluate</button>
+              <button type="button" id="btn-onnx" class="ghost">Export ONNX</button>
+              <button type="button" id="btn-stop" class="danger" hidden>Stop</button>
+            </div>
+          </form>
+          <div class="stack">
+            <canvas id="loss-chart" width="720" height="200"></canvas>
+            <pre id="run-log" class="log"></pre>
+          </div>
+        </div>
+        <h2>History</h2>
+        <div id="run-list" class="runs"></div>
+        <div id="compare" class="card" hidden></div>
+      </section>
+
+      <section id="screen-try" hidden>
+        <div class="row spread">
+          <label class="field grow">Model<select id="try-model"></select></label>
+          <label class="field grow">Take<select id="try-take"></select></label>
+          <button type="button" id="btn-try" class="solid">Run on this take</button>
+        </div>
+        <div class="record-layout">
+          <article id="chart-try" class="chart"></article>
+          <aside class="side stack">
+            <p class="prob"><span id="try-prob">0.00</span></p>
+            <div class="prob-bar"><span id="try-fill"></span></div>
+            <p id="try-pages" class="hint"></p>
+            <audio id="try-audio" controls></audio>
+            <canvas id="try-trace" width="320" height="84"></canvas>
+            <label class="check"><input id="model-turns" type="checkbox" checked> Let the model turn the page</label>
+            <button type="button" id="btn-live" class="record slim" aria-pressed="false">Live mic</button>
+            <p class="hint">Replay shows the turn probability over the chart. Live mic keeps the last three minutes and runs on CPU.</p>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
