@@ -1,0 +1,10 @@
+# Page-turn model. Install inside a virtualenv. See README.md.
+# On Apple Silicon, the default PyTorch wheel includes MPS. Do not force the CPU index.
+torch>=2.2
+torchaudio>=2.2
+numpy>=1.26
+PyYAML>=6
+boto3>=1.34
+pytest>=8
+onnx>=1.16
+onnxruntime>=1.17
