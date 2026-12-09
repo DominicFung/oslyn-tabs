@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import urllib.error
 import urllib.request
@@ -196,13 +197,24 @@ def import_local(source: Path, out: Path, mode: str, charts_dir: Path | None) ->
         directory = Path(record.get("directory") or "")
         if not directory.is_dir():
             continue
-        dest = out / "takes" / _safe(str(record.get("song_id") or "song")) / _safe(str(record.get("session_id") or directory.name))
-        _copy_tree(directory, dest)
-        loaded = load_take_directory(dest)
+        dest = canonical_take_dir(
+            out,
+            str(record.get("song_id") or "song"),
+            str(record.get("session_id") or directory.name),
+        )
+        try:
+            directory.resolve().relative_to((out / "takes").resolve())
+            already_inside = True
+        except ValueError:
+            already_inside = False
+        target = directory if already_inside else dest
+        if not already_inside:
+            _copy_tree(directory, dest)
+        loaded = load_take_directory(target)
         if loaded is None:
             continue
         payload, chart_source = _chart_for(str(loaded.get("song_id") or ""), charts_dir)
-        apply_chart(loaded, payload, chart_source, dest)
+        apply_chart(loaded, payload, chart_source, target)
         written.append(_public_record(loaded, out))
     return written
 
@@ -335,16 +347,93 @@ def song_ids_from_keys(keys: list[str], root: str = "follow-recordings") -> list
     return found
 
 
+_SESSION_AT_END = re.compile(
+    r"(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
+    re.IGNORECASE,
+)
+
+
+def session_id_from_leaf(leaf: str) -> str | None:
+    """Session id from a folder named ``<sessionId>`` or ``<stamp>-<sessionId>``."""
+    match = _SESSION_AT_END.search(leaf or "")
+    if not match:
+        return None
+    return match.group(1)
+
+
+def take_leaf(folder: str) -> str:
+    return folder.rstrip("/").split("/")[-1] if folder.strip("/") else "take"
+
+
+def canonical_take_dir(out: Path, song_id: str, session_id: str) -> Path:
+    """The one local folder both export paths write: ``takes/<songId>/<sessionId>``."""
+    return out / "takes" / _safe(song_id or "song") / _safe(session_id or "take")
+
+
 def local_take_dir(out: Path, folder: str, root: str = "follow-recordings") -> Path:
-    """Where ``download_s3`` writes one take folder."""
+    """Legacy leaf folder, ``takes/<songId>/<s3 folder name>``. New writes use the session id."""
     song_id = song_id_from_key(folder, root.strip("/"))
-    leaf = folder.rstrip("/").split("/")[-1] if folder.strip("/") else "take"
-    return out / "takes" / _safe(song_id or "song") / _safe(leaf or "take")
+    return out / "takes" / _safe(song_id or "song") / _safe(take_leaf(folder))
 
 
-def local_take_exists(out: Path, folder: str, root: str = "follow-recordings") -> bool:
-    dest = local_take_dir(out, folder, root)
-    return (dest / "manifest.json").is_file() or (dest / "session.json").is_file()
+def _has_take_files(directory: Path) -> bool:
+    return (directory / "manifest.json").is_file() or (directory / "session.json").is_file()
+
+
+def local_identities(out: Path) -> dict[tuple[str, str], list[Path]]:
+    """``(songId, sessionId)`` to every local folder that holds that take."""
+    from turn.manifest import iter_take_records
+
+    found: dict[tuple[str, str], list[Path]] = {}
+    root = out / "takes"
+    if not root.is_dir():
+        return found
+    for record in iter_take_records(root):
+        song_id = str(record.get("song_id") or "")
+        session_id = str(record.get("session_id") or "")
+        if not song_id or not session_id:
+            continue
+        directory = Path(str(record.get("directory") or ""))
+        found.setdefault((song_id, session_id), []).append(directory)
+    return found
+
+
+def identity_from_files(files: dict[str, bytes], folder: str, root: str) -> tuple[str, str]:
+    song_id = song_id_from_key(folder, root.strip("/")) or "song"
+    leaf = take_leaf(folder)
+    session_id = session_id_from_leaf(leaf) or leaf or "take"
+    raw = files.get("manifest.json") or files.get("session.json")
+    if not raw:
+        return song_id, session_id
+    try:
+        header = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return song_id, session_id
+    if not isinstance(header, dict):
+        return song_id, session_id
+    song_id = str(header.get("songId") or song_id)
+    session_id = str(header.get("sessionId") or session_id)
+    return song_id or "song", session_id or "take"
+
+
+def local_take_exists(
+    out: Path,
+    folder: str,
+    root: str = "follow-recordings",
+    identities: dict[tuple[str, str], list[Path]] | None = None,
+) -> bool:
+    """True when this remote take is already stored, under any folder name."""
+    song_id = song_id_from_key(folder, root.strip("/"))
+    session_id = session_id_from_leaf(take_leaf(folder))
+    if identities is None:
+        identities = local_identities(out)
+    if session_id and (song_id, session_id) in identities:
+        return True
+    if _has_take_files(local_take_dir(out, folder, root)):
+        return True
+    if session_id and _has_take_files(canonical_take_dir(out, song_id, session_id)):
+        return True
+    return False
 
 
 def plan_refresh(keys: list[str], out: Path, root: str = "follow-recordings") -> dict[str, Any]:
@@ -355,10 +444,11 @@ def plan_refresh(keys: list[str], out: Path, root: str = "follow-recordings") ->
     """
     prefix = f"{root.strip('/')}/"
     folders = group_take_folders([key for key in keys if key.startswith(prefix)])
+    identities = local_identities(out)
     download: list[str] = []
     skip: list[str] = []
     for folder in folders:
-        if local_take_exists(out, folder, root):
+        if local_take_exists(out, folder, root, identities):
             skip.append(folder)
         else:
             download.append(folder)
@@ -463,11 +553,12 @@ def download_s3(
             raise SystemExit(list_denied_message(bucket, prefix))
         folders.extend(group_take_folders(keys))
     seen: set[str] = set()
+    identities = local_identities(out)
     for folder in folders:
         if folder in seen:
             continue
         seen.add(folder)
-        if skip_existing and local_take_exists(out, folder, root):
+        if skip_existing and local_take_exists(out, folder, root, identities):
             print(f"skip {folder} already local")
             continue
         if not keep_other_modes and mode and mode != "all":
@@ -488,11 +579,16 @@ def download_s3(
         if not files:
             print(f"no manifest or session under s3://{bucket}/{folder}")
             continue
-        dest = local_take_dir(out, folder, root)
         if not keep_other_modes and mode and mode != "all" and _header_mode(files) != mode:
             print(f"skip {folder} mode {_header_mode(files)}")
             continue
+        song_id, session_id = identity_from_files(files, folder, root)
+        if skip_existing and (song_id, session_id) in identities:
+            print(f"skip {folder} already local")
+            continue
+        dest = canonical_take_dir(out, song_id, session_id)
         _write_files(dest, files)
+        identities.setdefault((song_id, session_id), []).append(dest)
         record = _finish_download(dest, out, charts_dir, mode)
         if record is not None:
             written.append(record)
@@ -555,6 +651,59 @@ def refresh_s3(
     return records
 
 
+def redundant_take_directories(out: Path) -> list[dict[str, str]]:
+    """Folders that repeat a song id and session id. The richer copy is the one to keep.
+
+    This only reports paths. It does not delete them.
+    """
+    from turn.manifest import iter_take_records, take_richness
+
+    root = out / "takes"
+    if not root.is_dir():
+        return []
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in iter_take_records(root):
+        song_id = str(record.get("song_id") or "")
+        session_id = str(record.get("session_id") or "")
+        if not song_id or not session_id:
+            continue
+        grouped.setdefault((song_id, session_id), []).append(record)
+    pairs: list[dict[str, str]] = []
+    for records in grouped.values():
+        if len(records) < 2:
+            continue
+        ordered = sorted(records, key=take_richness, reverse=True)
+        keep = str(ordered[0].get("directory") or "")
+        for record in ordered[1:]:
+            remove = str(record.get("directory") or "")
+            if remove and remove != keep:
+                pairs.append({"id": str(record.get("id") or ""), "keep": keep, "remove": remove})
+    pairs.sort(key=lambda item: (item["id"], item["remove"]))
+    return pairs
+
+
+def prune_duplicate_takes(out: Path, yes: bool = False) -> list[dict[str, str]]:
+    """Print redundant take folders. Delete them only when ``yes`` is true."""
+    pairs = redundant_take_directories(out)
+    if not pairs:
+        print("No duplicate takes.")
+        return pairs
+    for item in pairs:
+        print(f"keep   {item['keep']}")
+        print(f"remove {item['remove']}  ({item['id']})")
+    if not yes:
+        print("No folders were removed. Re-run with --yes to remove the redundant folders.")
+        return pairs
+    root = (out / "takes").resolve()
+    for item in pairs:
+        path = Path(item["remove"]).resolve()
+        if path == root or root not in path.parents:
+            raise SystemExit(f"Refusing to remove {path}. It is not under {root}.")
+        shutil.rmtree(path)
+        print(f"removed {path}")
+    return pairs
+
+
 def write_dataset(records: list[dict[str, Any]], out: Path) -> Path:
     """Write ``dataset.jsonl``, replacing any earlier row with the same take id."""
     out.mkdir(parents=True, exist_ok=True)
@@ -596,9 +745,21 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", default="data")
     parser.add_argument("--charts", default="", help="Directory of <songId>.json chart files.")
     parser.add_argument("--mode", default="all", choices=["all", "train", "follow"])
+    parser.add_argument(
+        "--prune-duplicate-takes",
+        action="store_true",
+        help="Print local folders that repeat a song id and session id. Does not delete unless --yes is also set.",
+    )
+    parser.add_argument("--yes", action="store_true", help="With --prune-duplicate-takes, remove the redundant folders.")
     args = parser.parse_args(argv)
     out = Path(args.out)
     charts = Path(args.charts) if args.charts else None
+    if args.prune_duplicate_takes:
+        prune_duplicate_takes(out, yes=args.yes)
+        if args.yes and (out / "takes").is_dir():
+            kept = import_local(out / "takes", out, "all", charts)
+            write_dataset(kept, out)
+        return
     records: list[dict[str, Any]] = []
     if args.from_dir:
         records.extend(import_local(Path(args.from_dir), out, args.mode, charts))

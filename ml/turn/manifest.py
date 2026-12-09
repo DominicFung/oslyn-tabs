@@ -263,8 +263,8 @@ def load_take_directory(directory: Path) -> dict[str, Any] | None:
     return None
 
 
-def discover_takes(root: Path) -> list[dict[str, Any]]:
-    """Every directory under ``root`` that holds a manifest or a session."""
+def iter_take_records(root: Path) -> list[dict[str, Any]]:
+    """Every take directory under ``root``, including two folders for one session."""
     found: list[dict[str, Any]] = []
     seen: set[Path] = set()
     candidates = [root]
@@ -278,5 +278,41 @@ def discover_takes(root: Path) -> list[dict[str, Any]]:
         record = load_take_directory(resolved)
         if record is not None:
             found.append(record)
-    found.sort(key=lambda record: record["id"])
+    found.sort(key=lambda record: (record["id"], str(record.get("directory") or "")))
     return found
+
+
+def take_richness(record: dict[str, Any]) -> tuple[int, int, int, int]:
+    """More audio, then more part files, then more events. A ``<sessionId>`` folder wins a tie."""
+    directory = Path(str(record.get("directory") or ""))
+    n_audio = len(record.get("audio") or [])
+    n_parts = 0
+    if directory.is_dir():
+        n_parts = sum(1 for path in directory.glob("part-*.json") if path.is_file())
+    session_id = str(record.get("session_id") or "")
+    canonical = int(bool(session_id) and directory.name == session_id)
+    return (n_audio, n_parts, len(record.get("events") or []), canonical)
+
+
+def dedupe_takes(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One record per song id and session id. The richer copy is kept. Nothing is deleted."""
+    best: dict[tuple[str, str], dict[str, Any]] = {}
+    extras: list[dict[str, Any]] = []
+    for record in records:
+        song_id = str(record.get("song_id") or "")
+        session_id = str(record.get("session_id") or "")
+        if not song_id or not session_id:
+            extras.append(record)
+            continue
+        key = (song_id, session_id)
+        current = best.get(key)
+        if current is None or take_richness(record) > take_richness(current):
+            best[key] = record
+    chosen = extras + list(best.values())
+    chosen.sort(key=lambda record: str(record.get("id") or ""))
+    return chosen
+
+
+def discover_takes(root: Path) -> list[dict[str, Any]]:
+    """Take directories under ``root``. Two folders for one session count once."""
+    return dedupe_takes(iter_take_records(root))

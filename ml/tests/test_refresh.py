@@ -8,14 +8,19 @@ from pathlib import Path
 import pytest
 
 from dashboard.runs import build_argv, clean_options
+from dashboard.takes import TakeStore
 from turn.export_data import (
     AccessDenied,
+    canonical_take_dir,
     download_s3,
     list_denied_message,
     local_take_dir,
     plan_refresh,
+    prune_duplicate_takes,
     refresh_s3,
+    session_id_from_leaf,
 )
+from turn.manifest import discover_takes
 
 
 KEYS = [
@@ -166,3 +171,115 @@ def test_refresh_command_lists_the_bucket_without_song_ids(tmp_path: Path):
     )
     assert "--refresh" not in export
     assert export[export.index("--song-id") + 1] == "song-1"
+
+
+SONG = "2ef8a2b4-1111-4222-8333-444444444444"
+SESSION = "701fb632-b102-43c1-b1ef-bfcdc3c06555"
+STAMP = f"2026-11-28T174055813Z-{SESSION}"
+
+
+def _manifest(parts: int, audio: bool) -> dict:
+    chunks = []
+    for index in range(1, parts + 1):
+        chunk = {"part": index, "start": 0, "end": 1000, "session": f"part-{index:04d}.json"}
+        if audio:
+            chunk["audio"] = f"part-{index:04d}.wav"
+        chunks.append(chunk)
+    return {
+        "version": 1,
+        "songId": SONG,
+        "sessionId": SESSION,
+        "mode": "train",
+        "key": "G",
+        "chunks": chunks,
+        "chords": [],
+        "finished": True,
+    }
+
+
+def _write_copy(directory: Path, parts: int, audio: bool) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    header = _manifest(parts, audio)
+    for chunk in header["chunks"]:
+        (directory / chunk["session"]).write_text("{}", encoding="utf-8")
+        if chunk.get("audio"):
+            (directory / chunk["audio"]).write_bytes(b"not-a-real-wav")
+    (directory / "manifest.json").write_text(json.dumps(header), encoding="utf-8")
+
+
+def test_session_folder_is_the_same_take_as_the_s3_leaf(tmp_path: Path):
+    assert session_id_from_leaf(STAMP) == SESSION
+    assert session_id_from_leaf(SESSION) == SESSION
+    assert session_id_from_leaf("stamp-1") is None
+    session_dir = canonical_take_dir(tmp_path, SONG, SESSION)
+    _write_copy(session_dir, parts=1, audio=True)
+    stamp_dir = local_take_dir(tmp_path, f"follow-recordings/{SONG}/{STAMP}/", "follow-recordings")
+    assert stamp_dir.name == STAMP
+    assert not stamp_dir.exists()
+    plan = plan_refresh([f"follow-recordings/{SONG}/{STAMP}/manifest.json"], tmp_path)
+    assert plan["download"] == []
+    assert plan["skip"] == [f"follow-recordings/{SONG}/{STAMP}/"]
+    assert (session_dir / "manifest.json").is_file()
+
+
+def test_download_and_refresh_use_the_session_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    body = json.dumps(_manifest(1, False)).encode()
+    prefix = f"follow-recordings/{SONG}/{STAMP}/"
+
+    def read(key: str):
+        if key == prefix + "manifest.json":
+            return body
+        return None
+
+    monkeypatch.setattr("turn.export_data._client", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr("turn.export_data._getter", lambda *_args, **_kwargs: read)
+    records = download_s3(
+        [],
+        [prefix],
+        "the-bucket",
+        "a1",
+        "us-east-1",
+        "follow-recordings",
+        tmp_path,
+        "all",
+        None,
+    )
+    assert [record["id"] for record in records] == [f"{SONG}/{SESSION}"]
+    assert (tmp_path / "takes" / SONG / SESSION / "manifest.json").is_file()
+    assert not (tmp_path / "takes" / SONG / STAMP).exists()
+
+
+def test_library_and_dataset_count_one_take(tmp_path: Path):
+    session_dir = tmp_path / "data" / "takes" / SONG / SESSION
+    stamp_dir = tmp_path / "data" / "takes" / SONG / STAMP
+    _write_copy(session_dir, parts=1, audio=False)
+    _write_copy(stamp_dir, parts=2, audio=True)
+    found = discover_takes(tmp_path / "data" / "takes")
+    assert len(found) == 1
+    assert Path(found[0]["directory"]).name == STAMP
+    assert session_dir.is_dir() and stamp_dir.is_dir()
+    store = TakeStore(tmp_path / "data")
+    listed = store.list_takes()
+    assert len(listed) == 1
+    assert listed[0]["id"] == f"{SONG}/{SESSION}"
+    assert store.load_record(SONG, SESSION)["directory"].endswith(STAMP)
+    assert store.publish() == 1
+    lines = [line for line in (tmp_path / "data" / "dataset.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert json.loads(lines[0])["id"] == f"{SONG}/{SESSION}"
+    assert session_dir.is_dir() and stamp_dir.is_dir()
+
+
+def test_prune_prints_duplicates_and_deletes_only_with_yes(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    session_dir = tmp_path / "takes" / SONG / SESSION
+    stamp_dir = tmp_path / "takes" / SONG / STAMP
+    _write_copy(session_dir, parts=1, audio=True)
+    _write_copy(stamp_dir, parts=1, audio=True)
+    prune_duplicate_takes(tmp_path, yes=False)
+    printed = capsys.readouterr().out
+    assert "No folders were removed" in printed
+    assert str(stamp_dir) in printed
+    assert session_dir.is_dir() and stamp_dir.is_dir()
+    prune_duplicate_takes(tmp_path, yes=True)
+    assert session_dir.is_dir()
+    assert not stamp_dir.exists()
