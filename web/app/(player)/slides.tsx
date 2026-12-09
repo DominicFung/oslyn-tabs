@@ -12,6 +12,7 @@ import Image from "next/image"
 import { transpose as trans } from "@/core/oslyn"
 import { useSideBarContext } from "@/app/context"
 import Recorder from "./recorder2"
+import { guardSlideKey } from "./pageKeys"
 
 const pageTurnId = "page-turn"
 
@@ -152,22 +153,25 @@ export default function Slides(p: SlidesProps) {
 
   const keydown = (event: KeyboardEvent) => {
     console.log(event.code)
-    if (event.code === "ArrowLeft") {
-      if (page > 0) { noteManualPage('prev', 'key', page - 1); setPage(page-1) }
-      else console.log(`cannot turn to previous page using ${event.code}`)
+    const effect = guardSlideKey(event, page, slides?.pages.length ?? 0)
+    if (effect.type === 'prev') {
+      noteManualPage('prev', 'key', page - 1)
+      setPage(page - 1)
       return
     }
-
+    if (effect.type === 'next') {
+      if (effect.manual) noteManualPage('next', 'key', page + 1)
+      setPage(page + 1)
+      return
+    }
+    if (event.code === "ArrowLeft") {
+      console.log(`cannot turn to previous page using ${event.code}`)
+      return
+    }
     if (event.code === "ArrowRight" || event.code === "Space") {
-      if (slides && slides?.pages.length-1 > page) {
-        if (event.code === "ArrowRight") noteManualPage('next', 'key', page + 1)
-        setPage(page+1)
-        return
-      } else { 
-        console.log(`cannot turn to next page using ${event.code}`) 
-        console.log(slides)
-        console.log(`slides?.pages.length-1 > page ${slides && slides?.pages.length-1 > page}`)
-      }
+      console.log(`cannot turn to next page using ${event.code}`)
+      console.log(slides)
+      console.log(`slides?.pages.length-1 > page ${slides && slides?.pages.length-1 > page}`)
     }
   }
 

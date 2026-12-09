@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { captureChart, chartSymbols } from '@/core/captureChart'
 import { ChunkTake } from './chunkTake'
 import { estimateClockOffset, formatElapsed } from '@/core/takeManifest'
+import { avoidToggleFocus, blurAfterToggle } from '../pageKeys'
 
 type ManualDetail = {
   direction: 'prev' | 'next'
@@ -134,7 +135,11 @@ export default function TrainMe(p: {
   return <button
     type="button"
     aria-pressed={recording}
-    onClick={() => { void toggle() }}
+    onMouseDown={avoidToggleFocus}
+    onClick={(event) => {
+      blurAfterToggle(event.currentTarget)
+      void toggle()
+    }}
     className={`fixed right-2 top-36 z-40 flex max-w-[calc(100vw-1rem)] items-center gap-2 rounded-full bg-white/90 px-3 py-2 text-xs font-semibold text-gray-800 shadow sm:right-28 sm:top-16 sm:max-w-[calc(100vw-13rem)] sm:text-sm dark:bg-gray-800 dark:text-gray-100 ${recording ? 'ring-2 ring-red-500' : ''}`}
   >
     <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${recording ? 'bg-red-500' : 'bg-gray-400'}`} />
