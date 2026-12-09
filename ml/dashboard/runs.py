@@ -35,7 +35,7 @@ SUMMARY_KEYS = (
     "mean_score",
 )
 DEVICES = {"auto", "cpu", "mps", "cuda"}
-KINDS = {"train", "evaluate", "export_onnx", "export_s3"}
+KINDS = {"train", "evaluate", "export_onnx", "export_s3", "refresh_s3"}
 
 
 def _now() -> str:
@@ -95,7 +95,7 @@ def _flag_value(value: str, label: str) -> str:
 
 def clean_options(kind: str, raw: dict[str, Any] | None, ml_root: Path) -> dict[str, Any]:
     if kind not in KINDS:
-        raise ValueError("Job must be train, evaluate, export_onnx, or export_s3.")
+        raise ValueError("Job must be train, evaluate, export_onnx, export_s3, or refresh_s3.")
     body = raw or {}
     device = str(body.get("device") or "cpu")
     if device not in DEVICES:
@@ -220,6 +220,20 @@ def build_argv(kind: str, options: dict[str, Any], run_dir: Path, python: str | 
         for song_id in options["songIds"]:
             command += ["--song-id", song_id]
         return command
+    if kind == "refresh_s3":
+        if not options.get("bucket"):
+            raise ValueError("Set a bucket name or OSLYN_BUCKET.")
+        command = [
+            py, "-m", "turn.export_data",
+            "--refresh",
+            "--out", str(options.get("data") or "data"),
+            "--mode", str(options.get("mode") or "all"),
+            "--region", str(options.get("region") or "us-east-1"),
+            "--bucket", str(options["bucket"]),
+        ]
+        if options.get("profile"):
+            command += ["--profile", str(options["profile"])]
+        return command
     raise ValueError(f"Unknown job {kind}.")
 
 
@@ -301,7 +315,7 @@ class RunManager:
         if kind == "export_onnx":
             if not options.get("checkpoint") or not (self.ml_root / str(options["checkpoint"])).is_file():
                 raise ValueError("Choose a checkpoint that is already on disk.")
-        if kind == "export_s3" and not options.get("bucket"):
+        if kind in {"export_s3", "refresh_s3"} and not options.get("bucket"):
             bucket = os.environ.get("OSLYN_BUCKET", "").strip()
             if not bucket:
                 raise ValueError("Set a bucket name or OSLYN_BUCKET.")

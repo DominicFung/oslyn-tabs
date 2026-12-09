@@ -771,6 +771,69 @@ document.getElementById("btn-export").addEventListener("click", async () => {
   }
 })
 
+function lastLogLine(text) {
+  const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean)
+  return lines.length ? lines[lines.length - 1] : ""
+}
+
+document.getElementById("btn-refresh").addEventListener("click", async () => {
+  const button = document.getElementById("btn-refresh")
+  button.disabled = true
+  try {
+    const payload = await api("/api/s3/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...s3Body(), mode: document.getElementById("export-mode").value }),
+    })
+    state.refreshId = payload.run.id
+    state.refreshOffset = 0
+    state.refreshText = ""
+    document.getElementById("s3-status").textContent = "Listing follow-recordings/…"
+    toast("Refresh started.")
+  } catch (error) {
+    button.disabled = false
+    toast(error.message, true)
+  }
+})
+
+async function pollRefresh() {
+  if (!state.refreshId) return
+  const runId = state.refreshId
+  try {
+    const payload = await api(`/api/runs/${encodeURIComponent(runId)}/log?offset=${state.refreshOffset || 0}`)
+    if (runId !== state.refreshId) return
+    if (payload.text) {
+      state.refreshText = `${state.refreshText || ""}${payload.text}`
+      const line = lastLogLine(state.refreshText)
+      if (line) document.getElementById("s3-status").textContent = line
+    }
+    state.refreshOffset = payload.offset
+    const pill = document.getElementById("job-pill")
+    if (payload.status === "running") {
+      pill.textContent = "Refreshing S3"
+      pill.className = "pill live"
+      return
+    }
+    state.refreshId = null
+    document.getElementById("btn-refresh").disabled = false
+    const line = lastLogLine(state.refreshText)
+    if (payload.status === "done") {
+      await loadSongs()
+      if (state.screen === "library") await loadTakes()
+      document.getElementById("s3-status").textContent = line || "Refresh finished."
+      toast(line || "Library updated.")
+    } else {
+      document.getElementById("s3-status").textContent = line || payload.error || "Refresh failed."
+      toast(line || payload.error || "Refresh failed.", true)
+    }
+    pill.textContent = "Idle"
+    pill.className = "pill"
+  } catch (error) {
+    document.getElementById("btn-refresh").disabled = false
+    toast(error.message, true)
+  }
+}
+
 document.getElementById("btn-rebuild").addEventListener("click", async () => {
   try {
     const result = await api("/api/dataset/rebuild", { method: "POST" })
@@ -1278,6 +1341,7 @@ for (const button of document.querySelectorAll(".rail button")) {
 
 setInterval(() => {
   const running = state.runs.some((run) => run.status === "running")
+  if (state.refreshId) pollRefresh().catch(() => {})
   if (running || state.screen === "train") {
     pollLog().catch(() => {})
   }
