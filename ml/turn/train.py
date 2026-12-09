@@ -21,6 +21,7 @@ from torch.utils.data import DataLoader
 
 from turn.config import load_config, output_dir, resolve_device, sagemaker_paths
 from turn.data import WindowDataset, collate, split_takes, synthetic_takes
+from turn.eligibility import prepare_recorded_takes
 from turn.evaluate import evaluate_takes
 from turn.export_onnx import export_model
 from turn.model import build_model, parameter_count, turn_loss
@@ -201,7 +202,7 @@ def main(argv: list[str] | None = None) -> None:
         jsonl = Path(data_arg) / "dataset.jsonl"
         if not jsonl.is_file():
             raise SystemExit(f"No dataset at {jsonl}. Run python -m turn.export_data first.")
-        takes = load_jsonl(jsonl)
+        takes = prepare_recorded_takes(load_jsonl(jsonl), cfg)
         cfg["cache_dir"] = str(Path(data_arg) / "cache")
     train_takes, test_takes = split_takes(
         takes,
@@ -210,6 +211,8 @@ def main(argv: list[str] | None = None) -> None:
         seed=int(cfg["seed"]),
     )
     if not train_takes:
+        if not takes:
+            raise SystemExit("Nothing to train on. Every recording was shorter than the minimum or had too few taps.")
         raise SystemExit("Nothing to train on. The holdout contains every take.")
     model = build_model(cfg).to(device)
     print(

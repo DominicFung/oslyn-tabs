@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from turn.eligibility import skip_reasons
 from turn.export_data import import_local
 from turn.manifest import discover_takes, expected_times_ms, load_take_directory, take_richness
 
@@ -252,12 +253,21 @@ class TakeStore:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
 
+    def _train_config(self) -> dict[str, Any]:
+        from turn.config import load_config
+
+        path = self.root.parent / "config" / "default.yaml"
+        return load_config(path if path.is_file() else None)
+
     def list_songs(self) -> list[dict[str, Any]]:
         self.ensure()
+        cfg = self._train_config()
         by_id: dict[str, dict[str, Any]] = {}
         takes_root = self.root / "takes"
         if takes_root.is_dir():
             for record in discover_takes(takes_root):
+                if skip_reasons(record, cfg):
+                    continue
                 song_id = str(record.get("song_id") or "")
                 if not song_id:
                     continue
@@ -484,8 +494,9 @@ class TakeStore:
         if not takes_root.is_dir():
             return 0
         records = import_local(takes_root, self.root, "all", None)
+        eligible = [record for record in records if not skip_reasons(record, self._train_config())]
         excluded = {key for key, note in self._read_notes().items() if isinstance(note, dict) and note.get("excluded")}
-        kept = [record for record in records if str(record.get("id")) not in excluded]
+        kept = [record for record in eligible if str(record.get("id")) not in excluded]
         lines = [json.dumps(record, ensure_ascii=False) for record in kept]
         _atomic_text(self.root / "dataset.jsonl", "\n".join(lines) + ("\n" if lines else ""))
         return len(kept)
@@ -495,16 +506,22 @@ class TakeStore:
             self.ensure()
             return self._publish_locked()
 
-    def list_takes(self, song_id: str | None = None) -> list[dict[str, Any]]:
+    def list_takes(self, song_id: str | None = None) -> tuple[list[dict[str, Any]], int]:
+        """Visible takes, and how many were hidden for being short or tapless."""
         if song_id:
             song_id = require_id(song_id, "songId")
         takes_root = self.root / "takes"
         if not takes_root.is_dir():
-            return []
+            return [], 0
+        cfg = self._train_config()
         notes = self._read_notes()
         rows = []
+        hidden = 0
         for record in discover_takes(takes_root):
             if song_id and record.get("song_id") != song_id:
+                continue
+            if skip_reasons(record, cfg):
+                hidden += 1
                 continue
             note = notes.get(record["id"])
             if not isinstance(note, dict):
@@ -529,7 +546,7 @@ class TakeStore:
                 "audio": [Path(str(item.get("path"))).name for item in record.get("audio") or []],
                 "events": len(record.get("events") or []),
             })
-        return rows
+        return rows, hidden
 
     def find_take_dir(self, song_id: str, session_id: str) -> Path:
         """The richest folder for this song and session, whatever it is named."""

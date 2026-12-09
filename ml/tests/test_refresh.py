@@ -181,7 +181,7 @@ STAMP = f"2026-11-28T174055813Z-{SESSION}"
 def _manifest(parts: int, audio: bool) -> dict:
     chunks = []
     for index in range(1, parts + 1):
-        chunk = {"part": index, "start": 0, "end": 1000, "session": f"part-{index:04d}.json"}
+        chunk = {"part": index, "start": 0, "end": 40000, "session": f"part-{index:04d}.json"}
         if audio:
             chunk["audio"] = f"part-{index:04d}.wav"
         chunks.append(chunk)
@@ -201,7 +201,10 @@ def _write_copy(directory: Path, parts: int, audio: bool) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     header = _manifest(parts, audio)
     for chunk in header["chunks"]:
-        (directory / chunk["session"]).write_text("{}", encoding="utf-8")
+        (directory / chunk["session"]).write_text(json.dumps({
+            "chunk": chunk["part"], "start": 0, "end": 40000, "frames": [],
+            "events": [{"t": 1000, "type": "should-turn", "page": 0}],
+        }), encoding="utf-8")
         if chunk.get("audio"):
             (directory / chunk["audio"]).write_bytes(b"not-a-real-wav")
     (directory / "manifest.json").write_text(json.dumps(header), encoding="utf-8")
@@ -259,7 +262,8 @@ def test_library_and_dataset_count_one_take(tmp_path: Path):
     assert Path(found[0]["directory"]).name == STAMP
     assert session_dir.is_dir() and stamp_dir.is_dir()
     store = TakeStore(tmp_path / "data")
-    listed = store.list_takes()
+    listed, hidden = store.list_takes()
+    assert hidden == 0
     assert len(listed) == 1
     assert listed[0]["id"] == f"{SONG}/{SESSION}"
     assert store.load_record(SONG, SESSION)["directory"].endswith(STAMP)

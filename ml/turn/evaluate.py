@@ -99,6 +99,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from turn.config import load_config, resolve_device
     from turn.data import split_takes, synthetic_takes
+    from turn.eligibility import prepare_recorded_takes
     from turn.model import build_model
     from turn.scorecard import format_scorecard
     from turn.train import load_jsonl
@@ -131,7 +132,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.synthetic:
         takes = synthetic_takes(sample_rate=int(cfg["sample_rate"]))
     else:
-        takes = load_jsonl(Path(args.data) / "dataset.jsonl")
+        takes = prepare_recorded_takes(load_jsonl(Path(args.data) / "dataset.jsonl"), cfg)
     if args.all:
         chosen = takes
     elif blob.get("split") and not args.holdout_song:

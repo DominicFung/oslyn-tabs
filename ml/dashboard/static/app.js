@@ -638,6 +638,10 @@ async function loadTakes() {
       <td>${esc((take.tags || []).join(", "))}</td>
     </tr>`)
   document.getElementById("take-rows").innerHTML = rows.join("") || `<tr><td colspan="7">No takes yet.</td></tr>`
+  const hidden = Number(payload.hidden || 0)
+  document.getElementById("hidden-note").textContent = hidden
+    ? `${hidden} short or tapless take${hidden === 1 ? "" : "s"} hidden`
+    : ""
   for (const row of document.querySelectorAll("#take-rows tr[data-id]")) {
     row.addEventListener("click", () => openTake(row.dataset.id))
   }
