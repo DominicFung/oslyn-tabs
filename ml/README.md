@@ -94,6 +94,23 @@ Five screens:
 - **Record.** Pick a song, or save one by pasting its song id, chord sheet, chart key, sounding key, and capo. Pages are split the same way as the player (chunks of two or three chord lines). Record the mic. Arrow keys and the on-screen buttons turn the page and are stored as `manual-correction`. Space, and Should turn now, store a `should-turn` and leave the page where it is. About every two minutes the take writes `part-NNNN.webm`, `part-NNNN.json`, and an updated `manifest.json` with `mode` `train`. That is the Train me layout. `turn.manifest` and `turn.export_data` read it with no conversion.
 - **Import.** Choose an existing audio file for a song, play it, and tap the turns while it plays. Save writes one take in that same layout.
 - **Library.** Each take shows duration, taps, key, capo, and source (mic, import, or the recorded mode). Recordings with no taps, or shorter than `min_duration_s`, are hidden here (a note says how many) and left on disk. Play it back with the turn marks on the timeline. Tag a take, or exclude it from `dataset.jsonl`. Hear the first eight seconds the way training would augment them: tempo, pitch, gain, EQ, and noise, with the knobs that were drawn. Upload the take to `follow-recordings/<songId>/<stamp>-<sessionId>/` with the AWS profile already on this Mac. **Refresh from S3** and **Export checked songs** both store a take at `data/takes/<songId>/<sessionId>/`. A take already on disk under either that name or the S3 folder name (`<stamp>-<sessionId>`) is skipped, and nothing local is deleted. If both folders are already there, the library and `dataset.jsonl` count the session once and keep the copy with more audio. `python -m turn.export_data --prune-duplicate-takes` prints the extra folders; add `--yes` to remove them. A profile without `s3:ListBucket` (the Amplify role) stops with the same AccessDenied explanation as the exporter. Bucket, profile, and region are saved in the browser as you edit them and filled in again on the next visit. Region is `us-east-1` until you set another one. Only one job runs at a time. The same listing is `python -m turn.export_data --refresh`.
+
+With Library open and a bucket filled in, the desk lists `follow-recordings/` about every 30 seconds and downloads takes that are not already here. Refresh does that on demand. The line under the table says when the last sync finished. An AccessDenied error is shown once, and automatic syncing pauses until the bucket fields change or you press Refresh.
+
+Delete asks for confirmation, copies that take's objects to `follow-recordings-trash/` (a jam folder is kept in the path), deletes the live objects, then removes the local folder. If S3 fails, the local folder stays. `data/deleted-takes.json` remembers the session so sync does not download it again. To put a take back:
+
+```bash
+python -m turn.export_data --restore-trash follow-recordings-trash/<songId>/<folder>/ \
+  --bucket "$OSLYN_BUCKET" --profile a1
+```
+
+That only prints. Add `--yes` to copy the objects back to `follow-recordings/` and clear the local skip. To delete the trash itself:
+
+```bash
+python -m turn.export_data --empty-trash --bucket "$OSLYN_BUCKET" --profile a1 --yes
+```
+
+Without `--yes`, empty-trash prints the keys and deletes nothing.
 - **Train.** Start train, evaluate, or ONNX export. Overrides are device, epochs, batch size, learning rate, and the holdout song. The log and the loss curve update while the job runs. Stop ends that process. Past jobs stay in the list with the config, checkpoints, and scorecard (matched, missed, false turns, median lead, mean score). Tick two of them to compare.
 - **Try.** Pick a checkpoint or an ONNX file and a take. The turn probability is drawn over the chart, and the page can advance when the model crosses its threshold. Live mic does the same thing from the microphone. It keeps the last three minutes and runs on CPU.
 

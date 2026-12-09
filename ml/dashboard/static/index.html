@@ -100,11 +100,12 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Take</th><th>Duration</th><th>Taps</th><th>Key</th><th>Capo</th><th>Source</th><th>Tags</th></tr>
+                <tr><th>Take</th><th>Duration</th><th>Taps</th><th>Key</th><th>Capo</th><th>Source</th><th>Tags</th><th></th></tr>
               </thead>
               <tbody id="take-rows"></tbody>
             </table>
             <p id="hidden-note" class="hint"></p>
+            <p id="sync-status" class="hint"></p>
           </div>
           <aside id="take-detail" class="card stack">
             <p class="hint" id="detail-empty">Select a take to play it with its turn marks.</p>
@@ -117,6 +118,7 @@
               <div class="row">
                 <button type="button" id="btn-notes" class="solid">Save notes</button>
                 <button type="button" id="btn-augment" class="ghost">Hear augmentation</button>
+                <button type="button" id="btn-delete" class="danger">Delete take</button>
               </div>
               <p id="preview-knobs" class="knobs"></p>
               <audio id="preview-audio" controls hidden></audio>

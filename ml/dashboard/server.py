@@ -12,6 +12,7 @@ import json
 import mimetypes
 import os
 import sys
+import threading
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ class App:
         self.takes = TakeStore(Path(data_dir))
         self.runs = RunManager(Path(runs_dir), self.ml_root)
         self.takes.ensure()
+        self.s3_lock = threading.Lock()
         from dashboard.infer import LiveDesk
 
         self.live = LiveDesk()
@@ -204,7 +206,22 @@ class DeskHandler(BaseHTTPRequestHandler):
             return
         if parts == ["s3", "refresh"] and method == "POST":
             body = self._read_json()
-            self._json(200, {"run": app.runs.start("refresh_s3", body)})
+            self._json(200, {"run": _start_refresh(app, body)})
+            return
+        if parts == ["s3", "sync"] and method == "POST":
+            body = self._read_json()
+            try:
+                run = _start_refresh(app, body)
+            except ValueError as exc:
+                if "already running" in str(exc):
+                    current = next((item for item in app.runs.list_runs() if item.get("status") == "running"), None)
+                    self._json(200, {"busy": True, "run": current, "error": str(exc)})
+                    return
+                raise
+            self._json(200, {"busy": False, "run": run})
+            return
+        if len(parts) == 4 and parts[0] == "takes" and parts[3] == "delete" and method == "POST":
+            self._json(200, _delete_take(app, parts[1], parts[2], self._read_json()))
             return
         raise FileNotFoundError("Not found.")
 
@@ -399,6 +416,57 @@ def _try_live(app: App, body: dict[str, Any]) -> dict[str, Any]:
         str(body.get("device") or "cpu"),
         app.config_path,
     )
+
+
+def _start_refresh(app: App, body: dict[str, Any]) -> dict[str, Any]:
+    if not app.s3_lock.acquire(blocking=False):
+        raise ValueError("A job is already running. Stop it before starting another.")
+    try:
+        run = app.runs.start("refresh_s3", body)
+    except Exception:
+        app.s3_lock.release()
+        raise
+
+    def watch(run_id: str) -> None:
+        try:
+            app.runs.wait(run_id, timeout=60 * 60)
+        except TimeoutError:
+            pass
+        finally:
+            app.s3_lock.release()
+
+    threading.Thread(target=watch, args=(run["id"],), name=f"s3-{run['id']}", daemon=True).start()
+    return run
+
+
+def _delete_take(app: App, song_id: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    if not body.get("confirm"):
+        raise ValueError("Confirm the delete before removing this take.")
+    song_id = require_id(song_id, "songId")
+    session_id = require_id(session_id, "sessionId")
+    bucket = str(body.get("bucket") or os.environ.get("OSLYN_BUCKET", "")).strip()
+    profile = str(body.get("profile") or os.environ.get("AWS_PROFILE", "")).strip()
+    region = str(body.get("region") or "us-east-1").strip() or "us-east-1"
+    if not bucket:
+        raise ValueError("Set a bucket name or OSLYN_BUCKET.")
+    if any(item.get("status") == "running" for item in app.runs.list_runs()):
+        raise ValueError("A job is already running. Stop it before deleting a take.")
+    if not app.s3_lock.acquire(blocking=False):
+        raise ValueError("A sync is running. Try again when it finishes.")
+    try:
+        from turn.export_data import _client
+        from turn.trash import soft_delete_remote
+
+        try:
+            client = _client(profile, region)
+        except SystemExit as exc:
+            message = exc.code if isinstance(exc.code, str) and exc.code else "AWS profile was not found."
+            raise ValueError(message) from exc
+        remote = soft_delete_remote(client, bucket, song_id, session_id, app.takes.root)
+        removed = app.takes.remove_local_take(song_id, session_id)
+        return {"remote": remote, "removed": removed}
+    finally:
+        app.s3_lock.release()
 
 
 def _upload(app: App, body: dict[str, Any]) -> dict[str, Any]:
