@@ -704,8 +704,12 @@ def prune_duplicate_takes(out: Path, yes: bool = False) -> list[dict[str, str]]:
     return pairs
 
 
-def write_dataset(records: list[dict[str, Any]], out: Path) -> Path:
-    """Write ``dataset.jsonl``, replacing any earlier row with the same take id."""
+def write_dataset(records: list[dict[str, Any]], out: Path, cfg: dict[str, Any] | None = None) -> Path:
+    """Write ``dataset.jsonl``, replacing any earlier row with the same take id.
+
+    When ``cfg`` is set, recordings that are too short or have too few taps are
+    left out of the index. Their files are not removed.
+    """
     out.mkdir(parents=True, exist_ok=True)
     path = out / "dataset.jsonl"
     by_id: dict[str, dict[str, Any]] = {}
@@ -717,6 +721,11 @@ def write_dataset(records: list[dict[str, Any]], out: Path) -> Path:
     for record in records:
         by_id[str(record.get("id"))] = record
     merged = list(by_id.values())
+    if cfg is not None:
+        from turn.eligibility import format_skips, select_takes
+
+        merged, skipped = select_takes(merged, cfg)
+        print(format_skips(skipped))
     lines = [json.dumps(record, ensure_ascii=False) for record in merged]
     path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     with_audio = sum(1 for record in merged if record.get("audio"))
@@ -754,11 +763,15 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     out = Path(args.out)
     charts = Path(args.charts) if args.charts else None
+    from turn.config import load_config
+
+    config_path = Path("config/default.yaml")
+    train_cfg = load_config(config_path if config_path.is_file() else None)
     if args.prune_duplicate_takes:
         prune_duplicate_takes(out, yes=args.yes)
         if args.yes and (out / "takes").is_dir():
             kept = import_local(out / "takes", out, "all", charts)
-            write_dataset(kept, out)
+            write_dataset(kept, out, train_cfg)
         return
     records: list[dict[str, Any]] = []
     if args.from_dir:
@@ -790,7 +803,7 @@ def main(argv: list[str] | None = None) -> None:
         ))
     if not args.from_dir and not args.song_id and not args.prefix and not args.refresh:
         raise SystemExit("Pass --song-id, --prefix, --from-dir, or --refresh.")
-    write_dataset(records, out)
+    write_dataset(records, out, train_cfg)
 
 
 if __name__ == "__main__":

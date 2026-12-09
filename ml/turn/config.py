@@ -38,6 +38,8 @@ DEFAULTS: dict[str, Any] = {
     "workers": 0,
     "holdout_song": "",
     "holdout_fraction": 0.15,
+    "min_taps": 1,
+    "min_duration_s": 30,
     "checkpoint_dir": "checkpoints",
     "cache_dir": "data/cache",
     "augment": {

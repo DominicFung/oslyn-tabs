@@ -125,7 +125,8 @@ class DeskHandler(BaseHTTPRequestHandler):
             return
         if parts == ["takes"] and method == "GET":
             song = query.get("songId", [""])[0] or None
-            self._json(200, {"takes": app.takes.list_takes(song)})
+            rows, hidden = app.takes.list_takes(song)
+            self._json(200, {"takes": rows, "hidden": hidden})
             return
         if parts == ["takes", "chunk"] and method == "POST":
             self._json(200, app.takes.write_chunk(self._read_json()))

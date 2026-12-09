@@ -109,7 +109,7 @@ def test_take_files_match_manifest_reader(tmp_path: Path):
         **common,
         "part": 2,
         "start": 1000,
-        "end": 2200,
+        "end": 31000,
         "finished": True,
         "events": [
             {
@@ -159,18 +159,19 @@ def test_take_files_match_manifest_reader(tmp_path: Path):
     assert loaded["mode"] == "train"
     assert expected_times_ms(loaded["events"]) == [400, 1600]
     assert len(loaded["audio"]) == 2
-    rows = store.list_takes()
+    rows, hidden = store.list_takes()
+    assert hidden == 0
     assert rows[0]["taps"] == 2
     assert rows[0]["source"] == "mic"
-    assert rows[0]["durationMs"] == 2200
+    assert rows[0]["durationMs"] == 31000
     saved = json.loads((store.root / "dataset.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert saved["id"] == "song-1/sess-1"
     assert not Path(saved["audio"][0]["path"]).is_absolute()
     decoded = decode_audio(store.root / saved["audio"][0]["path"], 16000)
     assert decoded.shape[0] > 0
     store.set_notes("song-1", "sess-1", ["room noise"], True)
-    assert store.list_takes()[0]["excluded"] is True
-    assert store.list_takes()[0]["tags"] == ["room noise"]
+    assert store.list_takes()[0][0]["excluded"] is True
+    assert store.list_takes()[0][0]["tags"] == ["room noise"]
     assert "song-1/sess-1" not in (store.root / "dataset.jsonl").read_text(encoding="utf-8")
     with pytest.raises(ValueError):
         store.write_chunk({**common, "songId": "../etc", "part": 1, "start": 0, "end": 1, "events": []})
@@ -282,7 +283,7 @@ def test_server_is_loopback_and_writes_a_take(tmp_path: Path):
             "recordedAt": "2026-12-08T21:45:00.123Z",
             "part": 1,
             "start": 0,
-            "end": 900,
+            "end": 31000,
             "finished": True,
             "source": "import",
             "audioExt": "wav",
