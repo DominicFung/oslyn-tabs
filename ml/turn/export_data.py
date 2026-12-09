@@ -311,6 +311,81 @@ def _finish_download(
     return _public_record(loaded, out)
 
 
+def song_ids_from_keys(keys: list[str], root: str = "follow-recordings") -> list[str]:
+    """Song ids that appear under ``root/``, in first-seen order.
+
+    A jam take lives at ``follow-recordings/<songId>/<jamId>/<stamp>-<session>/``.
+    The song id is the first segment after the root, not the jam id.
+    """
+    root_name = root.strip("/")
+    found: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        parts = [part for part in key.split("/") if part]
+        if root_name not in parts:
+            continue
+        index = parts.index(root_name)
+        if index + 1 >= len(parts):
+            continue
+        song_id = parts[index + 1]
+        if not song_id or song_id in seen:
+            continue
+        seen.add(song_id)
+        found.append(song_id)
+    return found
+
+
+def local_take_dir(out: Path, folder: str, root: str = "follow-recordings") -> Path:
+    """Where ``download_s3`` writes one take folder."""
+    song_id = song_id_from_key(folder, root.strip("/"))
+    leaf = folder.rstrip("/").split("/")[-1] if folder.strip("/") else "take"
+    return out / "takes" / _safe(song_id or "song") / _safe(leaf or "take")
+
+
+def local_take_exists(out: Path, folder: str, root: str = "follow-recordings") -> bool:
+    dest = local_take_dir(out, folder, root)
+    return (dest / "manifest.json").is_file() or (dest / "session.json").is_file()
+
+
+def plan_refresh(keys: list[str], out: Path, root: str = "follow-recordings") -> dict[str, Any]:
+    """Split remote take folders into ones already on disk and ones to fetch.
+
+    This does not delete or write anything. A take counts as present when its
+    local folder already has ``manifest.json`` or ``session.json``.
+    """
+    prefix = f"{root.strip('/')}/"
+    folders = group_take_folders([key for key in keys if key.startswith(prefix)])
+    download: list[str] = []
+    skip: list[str] = []
+    for folder in folders:
+        if local_take_exists(out, folder, root):
+            skip.append(folder)
+        else:
+            download.append(folder)
+    return {
+        "songs": song_ids_from_keys(keys, root),
+        "remote": len(folders),
+        "download": download,
+        "skip": skip,
+    }
+
+
+def _mode_of_bytes(raw: bytes | None) -> str:
+    if not raw:
+        return "follow"
+    try:
+        header = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "follow"
+    if not isinstance(header, dict):
+        return "follow"
+    return str(header.get("mode") or "follow")
+
+
+def _header_mode(files: dict[str, bytes]) -> str:
+    return _mode_of_bytes(files.get("manifest.json") or files.get("session.json"))
+
+
 def list_keys(client: Any, bucket: str, prefix: str) -> list[str]:
     from botocore.exceptions import ClientError
 
@@ -363,6 +438,9 @@ def download_s3(
     out: Path,
     mode: str,
     charts_dir: Path | None,
+    *,
+    skip_existing: bool = False,
+    keep_other_modes: bool = True,
 ) -> list[dict[str, Any]]:
     from botocore.exceptions import NoCredentialsError
 
@@ -389,6 +467,20 @@ def download_s3(
         if folder in seen:
             continue
         seen.add(folder)
+        if skip_existing and local_take_exists(out, folder, root):
+            print(f"skip {folder} already local")
+            continue
+        if not keep_other_modes and mode and mode != "all":
+            prefix = folder if folder.endswith("/") else f"{folder}/"
+            try:
+                header_bytes = read(prefix + "manifest.json")
+                if header_bytes is None:
+                    header_bytes = read(prefix + "session.json")
+            except AccessDenied as exc:
+                raise SystemExit(str(exc)) from exc
+            if header_bytes is not None and _mode_of_bytes(header_bytes) != mode:
+                print(f"skip {folder} mode {_mode_of_bytes(header_bytes)}")
+                continue
         try:
             files = _probe_files(read, folder)
         except AccessDenied as exc:
@@ -396,15 +488,71 @@ def download_s3(
         if not files:
             print(f"no manifest or session under s3://{bucket}/{folder}")
             continue
-        song_id = song_id_from_key(folder, root.strip("/"))
-        leaf = folder.rstrip("/").split("/")[-1]
-        dest = out / "takes" / _safe(song_id or "song") / _safe(leaf)
+        dest = local_take_dir(out, folder, root)
+        if not keep_other_modes and mode and mode != "all" and _header_mode(files) != mode:
+            print(f"skip {folder} mode {_header_mode(files)}")
+            continue
         _write_files(dest, files)
         record = _finish_download(dest, out, charts_dir, mode)
         if record is not None:
             written.append(record)
             print(f"saved {record['id']} audio={len(record['audio'])} events={len(record['events'])} chart={record['chart_source']}")
     return written
+
+
+def refresh_s3(
+    bucket: str,
+    profile: str,
+    region: str,
+    root: str,
+    out: Path,
+    mode: str,
+    charts_dir: Path | None,
+) -> list[dict[str, Any]]:
+    """List every take under ``root/`` and download the ones not already in ``out``.
+
+    Local take folders are left as they are. Listing needs ``s3:ListBucket``.
+    The Amplify role does not have it, and that failure names the missing permission.
+    """
+    from botocore.exceptions import NoCredentialsError
+
+    prefix = f"{root.strip('/')}/"
+    try:
+        client = _client(profile, region)
+    except NoCredentialsError as exc:
+        raise SystemExit("No AWS credentials. Run `aws configure --profile a1` and pass --profile a1.") from exc
+    try:
+        keys = list_keys(client, bucket, prefix)
+    except NoCredentialsError as exc:
+        raise SystemExit("No AWS credentials. Run `aws configure --profile a1` and pass --profile a1.") from exc
+    except AccessDenied:
+        raise SystemExit(list_denied_message(bucket, prefix))
+    plan = plan_refresh(keys, out, root)
+    print(
+        f"refresh songs {len(plan['songs'])}  remote {plan['remote']}  "
+        f"already local {len(plan['skip'])}  to download {len(plan['download'])}  mode {mode}"
+    )
+    for song_id in plan["songs"]:
+        print(f"song {song_id}")
+    for folder in plan["skip"]:
+        print(f"skip {folder} already local")
+    records: list[dict[str, Any]] = []
+    if plan["download"]:
+        records = download_s3(
+            [],
+            plan["download"],
+            bucket,
+            profile,
+            region,
+            root,
+            out,
+            mode,
+            charts_dir,
+            skip_existing=True,
+            keep_other_modes=False,
+        )
+    print(f"refresh done  downloaded {len(records)}  skipped {len(plan['skip'])}  mode {mode}")
+    return records
 
 
 def write_dataset(records: list[dict[str, Any]], out: Path) -> Path:
@@ -436,6 +584,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--song-id", action="append", default=[], help="Repeat for each song. Lists follow-recordings/<songId>/")
     parser.add_argument("--prefix", action="append", default=[], help="One take prefix. Does not need ListBucket if GetObject works.")
     parser.add_argument("--from-dir", default="", help="Build the dataset from takes already on disk.")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="List every song under follow-recordings/ and download takes that are not already in --out.",
+    )
     parser.add_argument("--bucket", default=os.environ.get("OSLYN_BUCKET", ""))
     parser.add_argument("--profile", default=os.environ.get("AWS_PROFILE", ""))
     parser.add_argument("--region", default=os.environ.get("AWS_REGION", "") or os.environ.get("AWS_DEFAULT_REGION", "") or "us-east-1")
@@ -449,9 +602,20 @@ def main(argv: list[str] | None = None) -> None:
     records: list[dict[str, Any]] = []
     if args.from_dir:
         records.extend(import_local(Path(args.from_dir), out, args.mode, charts))
-    if args.song_id or args.prefix:
+    if args.refresh or args.song_id or args.prefix:
         if not args.bucket:
             raise SystemExit("Pass --bucket or set OSLYN_BUCKET. The name is oslynstudio-S3Stack.bucketName in web/cdk-outputs.json.")
+    if args.refresh:
+        records.extend(refresh_s3(
+            args.bucket,
+            args.profile,
+            args.region,
+            args.root,
+            out,
+            args.mode,
+            charts,
+        ))
+    if args.song_id or args.prefix:
         records.extend(download_s3(
             args.song_id,
             args.prefix,
@@ -463,8 +627,8 @@ def main(argv: list[str] | None = None) -> None:
             args.mode,
             charts,
         ))
-    if not args.from_dir and not args.song_id and not args.prefix:
-        raise SystemExit("Pass --song-id, --prefix, or --from-dir.")
+    if not args.from_dir and not args.song_id and not args.prefix and not args.refresh:
+        raise SystemExit("Pass --song-id, --prefix, --from-dir, or --refresh.")
     write_dataset(records, out)
 
 

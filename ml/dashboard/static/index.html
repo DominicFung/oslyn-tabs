@@ -129,7 +129,7 @@
             <label class="field">Profile<input id="profile" autocomplete="off" placeholder="a1"></label>
             <label class="field">Region<input id="region" value="us-east-1" autocomplete="off"></label>
           </div>
-          <div class="row">
+          <div class="row wrap">
             <button type="button" id="btn-upload" class="solid">Upload this take</button>
             <label class="field slim">Export mode
               <select id="export-mode">
@@ -138,10 +138,12 @@
                 <option value="follow">Follow me only</option>
               </select>
             </label>
+            <button type="button" id="btn-refresh" class="solid">Refresh from S3</button>
             <button type="button" id="btn-export" class="ghost">Export checked songs from S3</button>
           </div>
+          <p id="s3-status" class="hint"></p>
           <div id="export-songs" class="checks"></div>
-          <p class="hint">Upload uses your local AWS profile and the follow-recordings/&lt;songId&gt;/&lt;stamp&gt;-&lt;sessionId&gt;/ prefix. Export is the same download as <code>python -m turn.export_data</code>.</p>
+          <p class="hint">Refresh lists every song under follow-recordings/ and downloads takes that are not already in this dataset. It does not remove local takes. Export still downloads only the songs you check. Both use the bucket, profile, region, and mode on this card, and your local AWS profile.</p>
         </div>
       </section>
 

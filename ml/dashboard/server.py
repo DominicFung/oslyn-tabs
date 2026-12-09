@@ -201,6 +201,10 @@ class DeskHandler(BaseHTTPRequestHandler):
             body["kind"] = "export_s3"
             self._json(200, {"run": app.runs.start("export_s3", body)})
             return
+        if parts == ["s3", "refresh"] and method == "POST":
+            body = self._read_json()
+            self._json(200, {"run": app.runs.start("refresh_s3", body)})
+            return
         raise FileNotFoundError("Not found.")
 
     def _read_body(self, limit: int) -> bytes:
