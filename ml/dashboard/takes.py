@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from turn.export_data import import_local
-from turn.manifest import discover_takes, expected_times_ms, load_take_directory
+from turn.manifest import discover_takes, expected_times_ms, load_take_directory, take_richness
 
 from dashboard.charts import build_chart, transpose_pages
 from dashboard.paths import audio_ext, part_names, part_number, require_id, require_recorded_at
@@ -531,8 +531,37 @@ class TakeStore:
             })
         return rows
 
+    def find_take_dir(self, song_id: str, session_id: str) -> Path:
+        """The richest folder for this song and session, whatever it is named."""
+        song_id = require_id(song_id, "songId")
+        session_id = require_id(session_id, "sessionId")
+        candidates: list[Path] = []
+        song_root = self.root / "takes" / song_id
+        canonical = song_root / session_id
+        if (canonical / "manifest.json").is_file() or (canonical / "session.json").is_file():
+            candidates.append(canonical)
+        if song_root.is_dir():
+            for child in song_root.iterdir():
+                if not child.is_dir() or child in candidates:
+                    continue
+                loaded = load_take_directory(child)
+                if (
+                    loaded
+                    and str(loaded.get("song_id") or "") == song_id
+                    and str(loaded.get("session_id") or "") == session_id
+                ):
+                    candidates.append(child)
+        if not candidates:
+            raise FileNotFoundError(f"No take {song_id}/{session_id}.")
+
+        def score(path: Path) -> tuple[int, int, int, int]:
+            loaded = load_take_directory(path)
+            return take_richness(loaded) if loaded else (0, 0, 0, 0)
+
+        return max(candidates, key=score)
+
     def load_record(self, song_id: str, session_id: str) -> dict[str, Any]:
-        directory = self.take_dir(song_id, session_id)
+        directory = self.find_take_dir(song_id, session_id)
         record = load_take_directory(directory)
         if record is None:
             raise FileNotFoundError(f"No take {song_id}/{session_id}.")
@@ -578,7 +607,7 @@ class TakeStore:
             raise ValueError("That is not a part file.")
         if not name.startswith("part-"):
             raise ValueError("That is not a part file.")
-        directory = self.take_dir(song_id, session_id)
+        directory = self.find_take_dir(song_id, session_id)
         path = directory / name
         if not path.is_file():
             raise FileNotFoundError(f"No audio {name}.")

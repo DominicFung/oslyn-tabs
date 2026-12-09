@@ -183,18 +183,21 @@ async function loadConfig() {
   document.getElementById("epochs").value = defaults.epochs || 30
   document.getElementById("batch").value = defaults.batch_size || 16
   document.getElementById("lr").value = defaults.lr || 0.001
-  const bucket = localStorage.getItem("turn-bucket") || ""
-  const profile = localStorage.getItem("turn-profile") || ""
-  const region = localStorage.getItem("turn-region") || "us-east-1"
-  document.getElementById("bucket").value = bucket
-  document.getElementById("profile").value = profile
-  document.getElementById("region").value = region
+}
+
+function restoreS3() {
+  const bucket = localStorage.getItem("turn-bucket")
+  const profile = localStorage.getItem("turn-profile")
+  const region = localStorage.getItem("turn-region")
+  if (bucket !== null) document.getElementById("bucket").value = bucket
+  if (profile !== null) document.getElementById("profile").value = profile
+  document.getElementById("region").value = region || "us-east-1"
 }
 
 function rememberS3() {
   localStorage.setItem("turn-bucket", document.getElementById("bucket").value.trim())
   localStorage.setItem("turn-profile", document.getElementById("profile").value.trim())
-  localStorage.setItem("turn-region", document.getElementById("region").value.trim() || "us-east-1")
+  localStorage.setItem("turn-region", document.getElementById("region").value.trim())
 }
 
 function s3Body() {
@@ -204,6 +207,13 @@ function s3Body() {
     profile: document.getElementById("profile").value.trim(),
     region: document.getElementById("region").value.trim() || "us-east-1",
   }
+}
+
+restoreS3()
+for (const id of ["bucket", "profile", "region"]) {
+  const field = document.getElementById(id)
+  field.addEventListener("input", rememberS3)
+  field.addEventListener("change", rememberS3)
 }
 
 document.getElementById("toggle-new").addEventListener("click", () => {
