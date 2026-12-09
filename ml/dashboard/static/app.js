@@ -21,6 +21,9 @@ const state = {
   compare: new Set(),
   tryResult: null,
   live: null,
+  syncBusy: false,
+  syncPaused: false,
+  lastSyncError: "",
 }
 
 function esc(value) {
@@ -144,7 +147,10 @@ function show(screen) {
   for (const button of document.querySelectorAll(".rail button")) {
     button.setAttribute("aria-current", button.dataset.screen === screen ? "page" : "false")
   }
-  if (screen === "library") loadTakes().catch((error) => toast(error.message, true))
+  if (screen === "library") {
+    loadTakes().catch((error) => toast(error.message, true))
+    autoSync()
+  }
   if (screen === "train" || screen === "try") {
     loadModels().catch((error) => toast(error.message, true))
     loadRuns().catch((error) => toast(error.message, true))
@@ -212,7 +218,11 @@ function s3Body() {
 restoreS3()
 for (const id of ["bucket", "profile", "region"]) {
   const field = document.getElementById(id)
-  field.addEventListener("input", rememberS3)
+  field.addEventListener("input", () => {
+    state.syncPaused = false
+    state.lastSyncError = ""
+    rememberS3()
+  })
   field.addEventListener("change", rememberS3)
 }
 
@@ -636,14 +646,46 @@ async function loadTakes() {
       <td>${take.capo == null ? "" : esc(take.capo)}</td>
       <td>${esc(take.source || "")}${take.excluded ? " · out" : ""}</td>
       <td>${esc((take.tags || []).join(", "))}</td>
+      <td><button type="button" class="texty delete-take" data-id="${esc(take.id)}">Delete</button></td>
     </tr>`)
-  document.getElementById("take-rows").innerHTML = rows.join("") || `<tr><td colspan="7">No takes yet.</td></tr>`
+  document.getElementById("take-rows").innerHTML = rows.join("") || `<tr><td colspan="8">No takes yet.</td></tr>`
   const hidden = Number(payload.hidden || 0)
   document.getElementById("hidden-note").textContent = hidden
     ? `${hidden} short or tapless take${hidden === 1 ? "" : "s"} hidden`
     : ""
   for (const row of document.querySelectorAll("#take-rows tr[data-id]")) {
-    row.addEventListener("click", () => openTake(row.dataset.id))
+    row.addEventListener("click", (event) => {
+      if (event.target.closest(".delete-take")) return
+      openTake(row.dataset.id)
+    })
+  }
+  for (const button of document.querySelectorAll(".delete-take")) {
+    button.addEventListener("click", () => deleteTake(button.dataset.id))
+  }
+}
+
+async function deleteTake(id) {
+  const subject = state.takes.find((item) => item.id === id) || (state.selectedTake && state.selectedTake.id === id ? state.selectedTake : null)
+  if (!subject) return
+  const name = subject.title || subject.songId
+  const ok = window.confirm(`Delete ${name} (${subject.sessionId})? The S3 recording moves to follow-recordings-trash/ and this Mac drops its copy.`)
+  if (!ok) return
+  try {
+    await api(`/api/takes/${encodeURIComponent(subject.songId)}/${encodeURIComponent(subject.sessionId)}/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...s3Body(), confirm: true }),
+    })
+    if (state.selectedTake && state.selectedTake.id === subject.id) {
+      state.selectedTake = null
+      document.getElementById("detail-body").hidden = true
+      document.getElementById("detail-empty").hidden = false
+    }
+    toast("Moved to S3 trash and removed from this Mac.")
+    await loadSongs()
+    await loadTakes()
+  } catch (error) {
+    toast(error.message, true)
   }
 }
 
@@ -705,6 +747,10 @@ document.getElementById("timeline").addEventListener("click", (event) => {
   const rect = event.currentTarget.getBoundingClientRect()
   if (!audio.duration) return
   audio.currentTime = Math.max(0, (event.clientX - rect.left) / rect.width) * audio.duration
+})
+
+document.getElementById("btn-delete").addEventListener("click", () => {
+  if (state.selectedTake) deleteTake(state.selectedTake.id)
 })
 
 document.getElementById("btn-notes").addEventListener("click", async () => {
@@ -793,6 +839,8 @@ function lastLogLine(text) {
 document.getElementById("btn-refresh").addEventListener("click", async () => {
   const button = document.getElementById("btn-refresh")
   button.disabled = true
+  state.syncPaused = false
+  state.lastSyncError = ""
   try {
     const payload = await api("/api/s3/refresh", {
       method: "POST",
@@ -809,6 +857,75 @@ document.getElementById("btn-refresh").addEventListener("click", async () => {
     toast(error.message, true)
   }
 })
+
+function setSyncStatus(text) {
+  const el = document.getElementById("sync-status")
+  if (el) el.textContent = text
+}
+
+async function waitRun(runId) {
+  let offset = 0
+  let text = ""
+  const started = Date.now()
+  for (;;) {
+    const payload = await api(`/api/runs/${encodeURIComponent(runId)}/log?offset=${offset}`)
+    text += payload.text || ""
+    offset = payload.offset
+    if (payload.status && payload.status !== "running") {
+      return { status: payload.status, text, error: payload.error }
+    }
+    if (Date.now() - started > 60 * 60 * 1000) return { status: "failed", text, error: "Sync timed out." }
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+}
+
+async function autoSync() {
+  if (state.screen !== "library") return
+  if (!document.getElementById("bucket").value.trim()) return
+  if (state.syncBusy || state.syncPaused) return
+  state.syncBusy = true
+  setSyncStatus("Syncing…")
+  try {
+    const payload = await api("/api/s3/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...s3Body(), mode: document.getElementById("export-mode").value }),
+    })
+    if (payload.busy) {
+      setSyncStatus("Sync waiting on another job")
+      return
+    }
+    const result = await waitRun(payload.run.id)
+    const line = lastLogLine(result.text) || result.error || ""
+    if (result.status === "done") {
+      state.lastSyncError = ""
+      const when = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      setSyncStatus(`Last synced ${when}`)
+      await loadSongs()
+      if (state.screen === "library") await loadTakes()
+    } else {
+      setSyncStatus(line || "Sync failed.")
+      if (line && line !== state.lastSyncError) {
+        state.lastSyncError = line
+        toast(line, true)
+      }
+      if (/AccessDenied|ListBucket/i.test(line)) state.syncPaused = true
+    }
+  } catch (error) {
+    if (/already running/i.test(error.message)) {
+      setSyncStatus("Sync waiting on another job")
+      return
+    }
+    setSyncStatus(error.message)
+    if (error.message !== state.lastSyncError) {
+      state.lastSyncError = error.message
+      toast(error.message, true)
+    }
+    if (/AccessDenied|ListBucket/i.test(error.message)) state.syncPaused = true
+  } finally {
+    state.syncBusy = false
+  }
+}
 
 async function pollRefresh() {
   if (!state.refreshId) return
@@ -1360,6 +1477,8 @@ setInterval(() => {
     pollLog().catch(() => {})
   }
 }, 1000)
+
+setInterval(() => { autoSync().catch(() => {}) }, 30000)
 
 loadSongs().then(() => {
   if (state.songs.length) {

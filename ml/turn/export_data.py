@@ -429,6 +429,11 @@ def local_take_exists(
         identities = local_identities(out)
     if session_id and (song_id, session_id) in identities:
         return True
+    if session_id:
+        from turn.trash import is_tombstoned
+
+        if is_tombstoned(out, song_id, session_id):
+            return True
     if _has_take_files(local_take_dir(out, folder, root)):
         return True
     if session_id and _has_take_files(canonical_take_dir(out, song_id, session_id)):
@@ -735,6 +740,53 @@ def write_dataset(records: list[dict[str, Any]], out: Path, cfg: dict[str, Any] 
     return path
 
 
+def _trash_cli(bucket: str, profile: str, region: str, restore: str, empty: bool, yes: bool, out: Path) -> None:
+    """Print or perform a trash restore / empty. ``--yes`` is required to change S3."""
+    from turn.trash import empty_trash_keys, forget_tombstone, restore_plan, session_from_live_key
+
+    client = _client(profile, region)
+    if restore:
+        prefix = restore if restore.endswith("/") else f"{restore}/"
+        keys = list_keys(client, bucket, prefix)
+        plan = restore_plan(keys, prefix)
+        if not plan:
+            print(f"Nothing under s3://{bucket}/{prefix}")
+            return
+        for item in plan:
+            print(f"restore {item['source']} -> {item['dest']}")
+        if not yes:
+            print("No objects were copied. Re-run with --yes to restore them.")
+            return
+        from turn.trash import _copy_keys, _delete_keys
+
+        _copy_keys(client, bucket, plan)
+        _delete_keys(client, bucket, [item["source"] for item in plan])
+        identity = session_from_live_key(plan[0]["dest"])
+        if identity:
+            forget_tombstone(out, identity[0], identity[1])
+            print(f"restored {len(plan)} objects; cleared the local skip for {identity[0]}/{identity[1]}")
+        else:
+            print(f"restored {len(plan)} objects")
+        return
+    keys = list_keys(client, bucket, "follow-recordings-trash/")
+    doomed = empty_trash_keys(keys)
+    if not doomed:
+        print("Trash is empty.")
+        return
+    print(f"trash objects {len(doomed)}")
+    for key in doomed[:40]:
+        print(f"delete {key}")
+    if len(doomed) > 40:
+        print(f"... {len(doomed) - 40} more")
+    if not yes:
+        print("No objects were deleted. Re-run with --yes to empty the trash permanently.")
+        return
+    from turn.trash import _delete_keys
+
+    _delete_keys(client, bucket, doomed)
+    print(f"deleted {len(doomed)} trash objects")
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -759,7 +811,9 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Print local folders that repeat a song id and session id. Does not delete unless --yes is also set.",
     )
-    parser.add_argument("--yes", action="store_true", help="With --prune-duplicate-takes, remove the redundant folders.")
+    parser.add_argument("--yes", action="store_true", help="Confirm a prune, restore, or empty-trash that would otherwise only print.")
+    parser.add_argument("--restore-trash", default="", help="Trash prefix to copy back to follow-recordings/. Prints unless --yes.")
+    parser.add_argument("--empty-trash", action="store_true", help="Delete follow-recordings-trash/. Prints unless --yes.")
     args = parser.parse_args(argv)
     out = Path(args.out)
     charts = Path(args.charts) if args.charts else None
@@ -767,6 +821,11 @@ def main(argv: list[str] | None = None) -> None:
 
     config_path = Path("config/default.yaml")
     train_cfg = load_config(config_path if config_path.is_file() else None)
+    if args.restore_trash or args.empty_trash:
+        if not args.bucket:
+            raise SystemExit("Pass --bucket or set OSLYN_BUCKET.")
+        _trash_cli(args.bucket, args.profile, args.region, args.restore_trash, args.empty_trash, args.yes, out)
+        return
     if args.prune_duplicate_takes:
         prune_duplicate_takes(out, yes=args.yes)
         if args.yes and (out / "takes").is_dir():

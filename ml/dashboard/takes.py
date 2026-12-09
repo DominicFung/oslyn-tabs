@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -500,6 +501,27 @@ class TakeStore:
         lines = [json.dumps(record, ensure_ascii=False) for record in kept]
         _atomic_text(self.root / "dataset.jsonl", "\n".join(lines) + ("\n" if lines else ""))
         return len(kept)
+
+    def remove_local_take(self, song_id: str, session_id: str) -> list[str]:
+        """Delete local folders for this session. Does not touch S3."""
+        song_id = require_id(song_id, "songId")
+        session_id = require_id(session_id, "sessionId")
+        song_root = self.root / "takes" / song_id
+        removed: list[str] = []
+        if song_root.is_dir():
+            for child in list(song_root.iterdir()):
+                if not child.is_dir():
+                    continue
+                loaded = load_take_directory(child)
+                if not loaded:
+                    continue
+                if str(loaded.get("song_id") or "") != song_id or str(loaded.get("session_id") or "") != session_id:
+                    continue
+                shutil.rmtree(child)
+                removed.append(str(child))
+        with self._lock:
+            self._publish_locked()
+        return removed
 
     def publish(self) -> int:
         with self._lock:
